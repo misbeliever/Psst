@@ -8,6 +8,8 @@ struct LauncherShortcut: Codable, Equatable {
 
     static let standard = LauncherShortcut(keyCode: UInt32(kVK_Space),
                                            modifiers: UInt32(controlKey | optionKey), key: "Space")
+    static let clipboard = LauncherShortcut(keyCode: UInt32(kVK_ANSI_V),
+                                            modifiers: UInt32(controlKey | optionKey), key: "V")
 
     var displayName: String {
         [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
@@ -45,7 +47,7 @@ struct LauncherShortcut: Codable, Equatable {
 }
 
 final class ShortcutSettings: NSObject, NSWindowDelegate {
-    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 232),
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 328),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
     private let button = NSButton(title: "Change…", target: nil, action: nil)
     private let value = NSTextField(labelWithString: "")
@@ -54,13 +56,21 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let layoutPicker = NSPopUpButton()
     private let update: (LauncherShortcut) -> Bool
     private let updateAppearance: (LauncherAppearance) -> Void
+    private let clipboard: ClipboardHistory
+    private let updateClipboard: () -> Bool
+    private let clipboardToggle = NSButton(checkboxWithTitle: "Save clipboard history", target: nil, action: nil)
+    private let clipboardInfo = NSTextField(wrappingLabelWithString: "")
+    private let clearClipboardButton = NSButton(title: "Clear History", target: nil, action: nil)
     private var monitor: Any?
     private var shortcut = LauncherShortcut.standard
     private var isRegistered = false
 
-    init(update: @escaping (LauncherShortcut) -> Bool, updateAppearance: @escaping (LauncherAppearance) -> Void) {
+    init(update: @escaping (LauncherShortcut) -> Bool, updateAppearance: @escaping (LauncherAppearance) -> Void,
+         clipboard: ClipboardHistory, updateClipboard: @escaping () -> Bool) {
         self.update = update
         self.updateAppearance = updateAppearance
+        self.clipboard = clipboard
+        self.updateClipboard = updateClipboard
         super.init()
         window.title = "Psst Settings"
         window.isReleasedWhenClosed = false
@@ -101,7 +111,15 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
         let divider = NSBox()
         divider.boxType = .separator
-        let stack = NSStackView(views: [appearanceGrid, divider, row, message])
+        clipboardToggle.target = self
+        clipboardToggle.action = #selector(changeClipboard)
+        clearClipboardButton.target = self
+        clearClipboardButton.action = #selector(clearClipboardHistory)
+        clearClipboardButton.bezelStyle = .rounded
+        let clipboardRow = NSStackView(views: [clipboardToggle, clearClipboardButton])
+        clipboardRow.spacing = 12
+        clipboardRow.alignment = .centerY
+        let stack = NSStackView(views: [appearanceGrid, divider, row, message, clipboardRow, clipboardInfo])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -113,21 +131,45 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 25),
             divider.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            message.widthAnchor.constraint(equalTo: stack.widthAnchor)
+            message.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            clipboardInfo.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
     }
 
-    func show(shortcut: LauncherShortcut, isRegistered: Bool, appearance: LauncherAppearance) {
+    func show(shortcut: LauncherShortcut, isRegistered: Bool, appearance: LauncherAppearance,
+              clipboardShortcutRegistered: Bool) {
         themePicker.selectItem(at: LauncherTheme.allCases.firstIndex(of: appearance.theme) ?? 0)
         layoutPicker.selectItem(at: LauncherLayout.allCases.firstIndex(of: appearance.layout) ?? 0)
         applyTheme(appearance.theme)
         self.shortcut = shortcut
         self.isRegistered = isRegistered
         showCurrentShortcut()
+        showClipboardSettings(shortcutRegistered: clipboardShortcutRegistered)
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
+    }
+
+    @objc private func changeClipboard() {
+        clipboard.setEnabled(clipboardToggle.state == .on)
+        showClipboardSettings(shortcutRegistered: updateClipboard())
+    }
+
+    @objc private func clearClipboardHistory() {
+        clipboard.clear()
+    }
+
+    private func showClipboardSettings(shortcutRegistered: Bool) {
+        clipboardToggle.state = clipboard.isEnabled ? .on : .off
+        let storage = "Keeps up to 50 distinct plain-text clips on this Mac."
+        if clipboard.isEnabled {
+            let shortcut = LauncherShortcut.clipboard.displayName
+            let access = shortcutRegistered ? "\(shortcut) opens history." : "\(shortcut) is unavailable. Search for Clipboard History in Psst."
+            clipboardInfo.stringValue = "\(storage) \(access)"
+        } else {
+            clipboardInfo.stringValue = storage
+        }
     }
 
     @objc private func changeAppearance() {
@@ -145,6 +187,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         window.appearance = theme.appearance
         window.backgroundColor = theme.colors.base
         message.textColor = theme.colors.secondary
+        clipboardInfo.textColor = theme.colors.secondary
     }
 
     @objc private func beginRecording() {

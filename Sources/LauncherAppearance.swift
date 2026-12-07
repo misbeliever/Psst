@@ -43,10 +43,11 @@ enum LauncherLayout: String, CaseIterable {
     var iconSize: CGFloat { self == .compact ? 23 : 30 }
     var footerHeight: CGFloat { self == .compact ? 22 : 28 }
     var footerGap: CGFloat { self == .compact ? 4 : 10 }
+    var topInset: CGFloat { self == .compact ? 10 : 16 }
     var bottomInset: CGFloat { self == .compact ? 9 : 14 }
 
     func height(resultCount: Int) -> CGFloat {
-        26 + searchHeight + rowHeight * CGFloat(min(max(resultCount, 1), 6))
+        topInset + 10 + searchHeight + rowHeight * CGFloat(min(max(resultCount, 1), 6))
             + footerGap + footerHeight + bottomInset
     }
 }

@@ -42,6 +42,7 @@ struct Application {
 
 final class LauncherPanel: NSPanel {
     var lastDragOrigin: NSPoint?
+    var handleKey: ((NSEvent) -> Bool)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -49,6 +50,7 @@ final class LauncherPanel: NSPanel {
     override func performClose(_ sender: Any?) { orderOut(sender) }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, handleKey?(event) == true { return }
         if event.type == .leftMouseDown, let contentView, let container = contentView.superview {
             let point = container.convert(event.locationInWindow, from: nil)
             if let hit = contentView.hitTest(point), Self.isDragSurface(hit) {
@@ -107,6 +109,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let panelStack = NSStackView()
     private lazy var footerHeight = footer.heightAnchor.constraint(equalToConstant: appearance.layout.footerHeight)
     private lazy var bottomInset = surface.bottomAnchor.constraint(equalTo: panelStack.bottomAnchor)
+    private lazy var topInset = panelStack.topAnchor.constraint(equalTo: surface.topAnchor)
     private let icons = NSCache<NSURL, NSImage>()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var applications: [Application] = []
@@ -115,8 +118,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private var hotKeyID: UInt32 = 0
     private var shortcut = UserDefaults.standard.data(forKey: "launcherShortcut")
         .flatMap { try? JSONDecoder().decode(LauncherShortcut.self, from: $0) } ?? .standard
+    private let clipboard = ClipboardHistory()
+    private var showingClipboard = false
+    private var clipboardHotKey: EventHotKeyRef?
     private lazy var settings = ShortcutSettings(update: { [weak self] in self?.setShortcut($0) ?? false },
-                                                 updateAppearance: { [weak self] in self?.setAppearance($0) })
+                                                 updateAppearance: { [weak self] in self?.setAppearance($0) },
+                                                 clipboard: clipboard,
+                                                 updateClipboard: { [weak self] in self?.registerClipboardShortcut() ?? false })
     private var eventHandler: EventHandlerRef?
     private var refreshing = false
     private var opening = false
@@ -128,6 +136,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configurePanel()
+        clipboard.didChange = { [weak self] in
+            guard let self, self.panel.isVisible, self.showingClipboard else { return }
+            self.updateResults()
+        }
+        clipboard.start()
         let edit = NSMenu(title: "Edit")
         for (title, action, key) in [
             ("Cut", #selector(NSText.cut(_:)), "x"),
@@ -167,12 +180,31 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
                                            EventParamType(typeEventHotKeyID), nil,
                                            MemoryLayout<EventHotKeyID>.size, nil, &id)
-            guard status == noErr, id.id == launcher.hotKeyID else { return OSStatus(eventNotHandledErr) }
-            launcher.toggle(receivedAt: GetEventTime(event))
+            guard status == noErr, id.signature == 0x514C4E43 else { return OSStatus(eventNotHandledErr) }
+            switch id.id {
+            case launcher.hotKeyID: launcher.toggle(receivedAt: GetEventTime(event))
+            case 3: launcher.openClipboard()
+            default: return OSStatus(eventNotHandledErr)
+            }
             return noErr
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &eventHandler)
         if handlerStatus == noErr { _ = registerShortcut(shortcut) }
+        _ = registerClipboardShortcut()
         refreshApplications()
+    }
+
+    private func registerClipboardShortcut() -> Bool {
+        guard clipboard.isEnabled else {
+            if let clipboardHotKey { UnregisterEventHotKey(clipboardHotKey) }
+            clipboardHotKey = nil
+            return false
+        }
+        if clipboardHotKey != nil { return true }
+        guard eventHandler != nil else { return false }
+        let shortcut = LauncherShortcut.clipboard
+        return RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers,
+                                   EventHotKeyID(signature: 0x514C4E43, id: 3),
+                                   GetApplicationEventTarget(), 0, &clipboardHotKey) == noErr
     }
 
     private func registerShortcut(_ candidate: LauncherShortcut) -> Bool {
@@ -204,7 +236,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         // Let the nonactivating launcher release keyboard focus before raising Settings.
         DispatchQueue.main.async {
             self.settings.show(shortcut: self.shortcut, isRegistered: self.hotKey != nil,
-                               appearance: self.appearance)
+                               appearance: self.appearance, clipboardShortcutRegistered: self.clipboardHotKey != nil)
         }
     }
 
@@ -215,10 +247,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     func applicationWillTerminate(_ notification: Notification) {
         if let hotKey { UnregisterEventHotKey(hotKey) }
+        if let clipboardHotKey { UnregisterEventHotKey(clipboardHotKey) }
+        clipboard.stop()
         if let eventHandler { RemoveEventHandler(eventHandler) }
     }
 
     private func configurePanel() {
+        panel.handleKey = { [weak self] event in self?.handleClipboardKey(event) ?? false }
         panel.title = "Psst"
         panel.isReleasedWhenClosed = false
         panel.level = .floating
@@ -354,7 +389,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             surface.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
             surface.topAnchor.constraint(equalTo: backdrop.topAnchor),
             surface.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor),
-            stack.topAnchor.constraint(equalTo: surface.topAnchor, constant: 16),
+            topInset,
             bottomInset,
             glass.widthAnchor.constraint(equalTo: stack.widthAnchor),
             resultArea.widthAnchor.constraint(equalTo: stack.widthAnchor),
@@ -398,6 +433,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         feedback.textColor = colors.secondary
         footerHeight.constant = layout.footerHeight
         bottomInset.constant = layout.bottomInset
+        topInset.constant = layout.topInset
         panelStack.setCustomSpacing(layout.footerGap, after: resultArea)
         openButton.font = .systemFont(ofSize: compact ? 12 : 13, weight: .semibold)
         openButton.contentTintColor = colors.accent
@@ -406,12 +442,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     @objc private func toggleFromMenu() { toggle(receivedAt: GetCurrentEventTime()) }
 
-    private func toggle(receivedAt: EventTime) {
+    private func toggle(receivedAt: EventTime, clipboardMode: Bool = false) {
         if panel.isVisible {
-            dismiss()
+            if showingClipboard == clipboardMode { dismiss() }
+            else { setClipboardMode(clipboardMode) }
             return
         }
-        search.stringValue = ""
+        setClipboardMode(clipboardMode)
         panel.lastDragOrigin = nil
         updateResults()
         let screens = NSScreen.screens
@@ -440,6 +477,45 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             fflush(stdout)
         }
         refreshApplications()
+    }
+
+    private func openClipboard() {
+        guard clipboard.isEnabled else { showSettings(); return }
+        clipboard.capture()
+        toggle(receivedAt: GetCurrentEventTime(), clipboardMode: true)
+    }
+
+    private func setClipboardMode(_ enabled: Bool) {
+        showingClipboard = enabled
+        let prompt = enabled ? "Search clipboard history" : "Search apps"
+        search.placeholderString = prompt
+        search.setAccessibilityLabel(prompt)
+        search.stringValue = ""
+        if panel.isVisible {
+            updateResults()
+            panel.makeFirstResponder(search)
+        }
+    }
+
+    private func handleClipboardKey(_ event: NSEvent) -> Bool {
+        guard showingClipboard else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == kVK_Escape, modifiers.isEmpty {
+            setClipboardMode(false)
+            return true
+        }
+        guard event.keyCode == kVK_Delete, modifiers == .command else { return false }
+        if !event.isARepeat, results.indices.contains(table.selectedRow),
+           case let .clipboardEntry(text) = results[table.selectedRow] {
+            let row = table.selectedRow
+            clipboard.remove(text)
+            if !results.isEmpty {
+                let next = min(row, results.count - 1)
+                table.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false)
+                table.scrollRowToVisible(next)
+            }
+        }
+        return true
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -481,12 +557,19 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private func updateResults() {
         clearButton.isHidden = search.stringValue.isEmpty
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        results = LauncherResult.search(query, applications: applications, history: history)
+        let selected = showingClipboard && results.indices.contains(table.selectedRow) ? results[table.selectedRow] : nil
+        if showingClipboard {
+            results = clipboard.entries.filter { query.isEmpty || $0.localizedStandardContains(query) }
+                .map(LauncherResult.clipboardEntry)
+        } else {
+            results = LauncherResult.search(query, applications: applications, history: history)
+        }
         table.reloadData()
         emptyMessage.stringValue = query.isEmpty ? "No apps found" : "No matching apps"
+        if showingClipboard { emptyMessage.stringValue = query.isEmpty ? "Clipboard history is empty" : "No matching clips" }
         emptyMessage.isHidden = !results.isEmpty
         scroll.isHidden = results.isEmpty
-        feedback.stringValue = "↑↓  Navigate    Esc  Close"
+        feedback.stringValue = showingClipboard ? "⌘⌫  Delete    Esc  Back" : "↑↓  Navigate    Esc  Close"
         var frame = panel.frame
         let layout = appearance.layout
         let height = layout.height(resultCount: results.count)
@@ -499,8 +582,15 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             if panel.isVisible { panel.invalidateShadow() }
         }
         if !results.isEmpty {
-            table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-            table.scrollRowToVisible(0)
+            var row = 0
+            if case let .clipboardEntry(text)? = selected {
+                row = results.firstIndex {
+                    if case let .clipboardEntry(entry) = $0 { return entry == text }
+                    return false
+                } ?? 0
+            }
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            table.scrollRowToVisible(row)
         }
         updateSelectionAction()
     }
@@ -514,7 +604,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private func updateSelectionAction() {
         let row = table.selectedRow
         let hasSelection = results.indices.contains(row)
-        var action = "Open"
+        var action = showingClipboard ? "Copy" : "Open"
         if hasSelection, case let .application(app) = results[row], runningApplication(for: app) != nil {
             action = "Switch"
         }
@@ -550,6 +640,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             let icon = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
             cell.display(name: result.name, location: "Global shortcut", icon: icon, tooltip: nil,
                          appearance: appearance)
+        case .clipboardHistory, .clipboardEntry:
+            let icon = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
+            cell.display(name: result.name, location: showingClipboard ? "Text" : "Command", icon: icon,
+                         tooltip: nil, appearance: appearance)
         }
         return cell
     }
@@ -574,8 +668,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     @objc private func openSelection() {
         guard !opening, results.indices.contains(table.selectedRow) else { return }
-        guard case let .application(selected) = results[table.selectedRow] else {
-            showSettings()
+        let selected: Application
+        switch results[table.selectedRow] {
+        case let .application(app): selected = app
+        case .settings: showSettings(); return
+        case .clipboardHistory: openClipboard(); return
+        case let .clipboardEntry(text):
+            if clipboard.copy(text) { dismiss() }
+            else { feedback.stringValue = "Couldn’t copy this entry" }
             return
         }
         let query = search.stringValue
@@ -611,7 +711,48 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 }
 
-if CommandLine.arguments.contains("--self-check") {
+if CommandLine.arguments.contains("--clipboard-self-check") {
+    let suite = "psst.clipboard.test.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    let board = NSPasteboard.withUniqueName()
+    defer {
+        board.releaseGlobally()
+        defaults.removePersistentDomain(forName: suite)
+    }
+    let history = ClipboardHistory(defaults: defaults, pasteboard: { board })
+    func write(_ text: String, concealed: Bool = false) {
+        let item = NSPasteboardItem()
+        precondition(item.setString(text, forType: .string))
+        if concealed {
+            precondition(item.setString("", forType: .init(rawValue: "org.nspasteboard.ConcealedType")))
+        }
+        board.clearContents()
+        precondition(board.writeObjects([item]))
+        history.capture()
+    }
+    write("Before opt-in")
+    precondition(history.entries.isEmpty)
+    history.setEnabled(true)
+    defer { history.stop() }
+    write("First")
+    write("Second")
+    write("First")
+    write("Secret", concealed: true)
+    precondition(history.entries == ["First", "Second"])
+    precondition(history.copy("Second"))
+    history.capture()
+    precondition(board.string(forType: .string) == "Second" && history.entries == ["First", "Second"])
+    history.remove("First")
+    precondition(ClipboardHistory(defaults: defaults).entries == ["Second"])
+    for index in 1...51 { write("Clip \(index)") }
+    precondition(history.entries.count == 50 && history.entries.first == "Clip 51")
+    history.clear()
+    precondition(ClipboardHistory(defaults: defaults).entries.isEmpty)
+    history.setEnabled(false)
+    write("After opt-out")
+    precondition(history.entries.isEmpty)
+    print("Clipboard opt-in, capture, privacy markers, copy, persistence, and removal checks passed")
+} else if CommandLine.arguments.contains("--self-check") {
     let app = Application(name: "Café Notes", url: URL(fileURLWithPath: "/Café Notes.app"))
     let result = LauncherResult.application(app)
     precondition(result.rank(for: "CAFE NOTES") == 0)
@@ -622,6 +763,7 @@ if CommandLine.arguments.contains("--self-check") {
     precondition(LauncherResult.search("sett", applications: [systemSettings]).map(\.name)
                  == ["System Settings", "Psst Settings"])
     precondition(LauncherResult.search("", applications: [systemSettings]).map(\.name) == ["System Settings"])
+    precondition(LauncherResult.search("clip", applications: []).map(\.name) == ["Clipboard History"])
     let calculator = Application(name: "Calculator", url: URL(fileURLWithPath: "/Calculator.app"))
     let calendar = Application(name: "Calendar", url: URL(fileURLWithPath: "/Calendar.app"))
     let apps = [calculator, calendar, systemSettings]
@@ -647,8 +789,8 @@ if CommandLine.arguments.contains("--self-check") {
     let restored = try JSONDecoder().decode(LauncherShortcut.self, from: shortcutData)
     precondition(restored == .standard)
     precondition(LauncherLayout.expanded.height(resultCount: 6) == 406)
-    precondition(LauncherLayout.compact.height(resultCount: 6) == 287)
-    precondition(LauncherLayout.compact.height(resultCount: 0) == 127)
+    precondition(LauncherLayout.compact.height(resultCount: 6) == 281)
+    precondition(LauncherLayout.compact.height(resultCount: 0) == 121)
     precondition(LauncherTheme.allCases.map(\.title) == ["System", "Latte", "Frappé", "Macchiato", "Mocha"])
     let display = NSRect(x: -1_000, y: 50, width: 1_000, height: 800)
     let savedCorner = NSPoint(x: -700, y: 720)

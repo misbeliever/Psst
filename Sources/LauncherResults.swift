@@ -35,11 +35,15 @@ struct LauncherHistory: Codable {
 enum LauncherResult {
     case application(Application)
     case settings
+    case clipboardHistory
+    case clipboardEntry(String)
 
     var name: String {
         switch self {
         case let .application(app): app.name
         case .settings: "Psst Settings"
+        case .clipboardHistory: "Clipboard History"
+        case let .clipboardEntry(text): String(text.prefix(240)).components(separatedBy: .newlines).joined(separator: " ")
         }
     }
 
@@ -58,7 +62,7 @@ enum LauncherResult {
             }.map(Self.application)
         }
         let counts = history.counts(for: query)
-        return (apps + [.settings])
+        return (apps + [.settings, .clipboardHistory])
             .map { result in
                 let rank = result.rank(for: query)
                 let picks = result.appPath.flatMap { counts[$0] } ?? 0
