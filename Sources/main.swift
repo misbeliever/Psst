@@ -31,34 +31,48 @@ struct Application {
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    func rank(for query: String) -> Int {
-        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        guard let range = name.range(of: query, options: options) else { return 3 }
-        if range == name.startIndex..<name.endIndex { return 0 }
-        return range.lowerBound == name.startIndex ? 1 : 2
+    var location: String {
+        let folder = url.deletingLastPathComponent()
+        if folder.path == "/Applications" { return "Applications" }
+        if folder.path == "/System/Applications" { return "macOS · Applications" }
+        if folder.path.hasPrefix("/System/Applications/") { return "macOS · \(folder.lastPathComponent)" }
+        return (folder.path as NSString).abbreviatingWithTildeInPath
     }
 }
 
 final class LauncherPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+    override func cancelOperation(_ sender: Any?) { orderOut(sender) }
+    override func performClose(_ sender: Any?) { orderOut(sender) }
 }
 
-final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NSTableViewDataSource,
+final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource,
                       NSTableViewDelegate, NSWindowDelegate {
-    private let panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: 530, height: 314),
-                                      styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
-    private let search = NSSearchField()
+    private let panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: 590, height: 406),
+                                      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let search = NSTextField()
+    private let searchIcon = NSImageView()
+    private let glass = NSGlassEffectView()
+    private let surface = LauncherSurface()
+    private lazy var headerHeight = glass.heightAnchor.constraint(equalToConstant: appearance.layout.searchHeight)
+    private var appearance = LauncherAppearance(defaults: .standard)
+    private let clearButton = NSButton()
     private let table = NSTableView()
-    private let feedback = NSTextField(labelWithString: "")
+    private let scroll = NSScrollView()
+    private let emptyMessage = NSTextField(labelWithString: "")
+    private let feedback = NSTextField(labelWithString: "↑↓  Navigate    Esc  Close")
+    private let openButton = NSButton(title: "Open  ↵", target: nil, action: nil)
+    private let icons = NSCache<NSURL, NSImage>()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var applications: [Application] = []
-    private var results: [Application] = []
+    private var results: [LauncherResult] = []
     private var hotKey: EventHotKeyRef?
     private var hotKeyID: UInt32 = 0
     private var shortcut = UserDefaults.standard.data(forKey: "launcherShortcut")
         .flatMap { try? JSONDecoder().decode(LauncherShortcut.self, from: $0) } ?? .standard
-    private lazy var settings = ShortcutSettings { [weak self] in self?.setShortcut($0) ?? false }
+    private lazy var settings = ShortcutSettings(update: { [weak self] in self?.setShortcut($0) ?? false },
+                                                 updateAppearance: { [weak self] in self?.setAppearance($0) })
     private var eventHandler: EventHandlerRef?
     private var refreshing = false
     private var opening = false
@@ -139,7 +153,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NS
 
     @objc private func showSettings() {
         dismiss()
-        settings.show(shortcut: shortcut, isRegistered: hotKey != nil)
+        // Let the nonactivating launcher release keyboard focus before raising Settings.
+        DispatchQueue.main.async {
+            self.settings.show(shortcut: self.shortcut, isRegistered: self.hotKey != nil,
+                               appearance: self.appearance)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -158,49 +176,172 @@ final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NS
         panel.level = .floating
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.animationBehavior = .none
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
         panel.delegate = self
+
+        let backdrop = NSVisualEffectView()
+        backdrop.material = .popover
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .active
+        backdrop.wantsLayer = true
+        backdrop.layer?.cornerRadius = 26
+        backdrop.layer?.cornerCurve = .continuous
+        backdrop.layer?.masksToBounds = true
+        panel.contentView = backdrop
 
         search.placeholderString = "Search apps"
         search.setAccessibilityLabel("Search apps")
         search.delegate = self
-        search.sendsSearchStringImmediately = true
         search.controlSize = .large
+        search.font = .systemFont(ofSize: 22, weight: .medium)
+        search.isBezeled = false
+        search.isBordered = false
+        search.drawsBackground = false
+        search.focusRingType = .none
+        search.translatesAutoresizingMaskIntoConstraints = false
+
+        searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        searchIcon.symbolConfiguration = .init(pointSize: 18, weight: .medium)
+        searchIcon.contentTintColor = .secondaryLabelColor
+        searchIcon.translatesAutoresizingMaskIntoConstraints = false
+        clearButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Clear search")
+        clearButton.contentTintColor = .secondaryLabelColor
+        clearButton.isBordered = false
+        clearButton.target = self
+        clearButton.action = #selector(clearSearch)
+        clearButton.setAccessibilityLabel("Clear search")
+        clearButton.translatesAutoresizingMaskIntoConstraints = false
+
+        let searchContent = NSView()
+        searchContent.translatesAutoresizingMaskIntoConstraints = false
+        searchContent.addSubview(searchIcon)
+        searchContent.addSubview(search)
+        searchContent.addSubview(clearButton)
+        glass.effectIsInteractive = true
+        glass.contentView = searchContent
+        NSLayoutConstraint.activate([
+            searchIcon.leadingAnchor.constraint(equalTo: searchContent.leadingAnchor, constant: 16),
+            searchIcon.centerYAnchor.constraint(equalTo: searchContent.centerYAnchor),
+            searchIcon.widthAnchor.constraint(equalToConstant: 22),
+            search.heightAnchor.constraint(equalToConstant: 30),
+            search.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 12),
+            search.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -8),
+            search.centerYAnchor.constraint(equalTo: searchContent.centerYAnchor),
+            clearButton.trailingAnchor.constraint(equalTo: searchContent.trailingAnchor, constant: -12),
+            clearButton.centerYAnchor.constraint(equalTo: searchContent.centerYAnchor),
+            clearButton.widthAnchor.constraint(equalToConstant: 26),
+            clearButton.heightAnchor.constraint(equalToConstant: 28),
+            headerHeight
+        ])
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("App"))
         table.addTableColumn(column)
         table.headerView = nil
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        table.rowHeight = 28
-        table.style = .inset
+        table.intercellSpacing = .zero
+        table.style = .plain
+        table.backgroundColor = .clear
         table.setAccessibilityLabel("Applications")
         table.dataSource = self
         table.delegate = self
         table.target = self
         table.doubleAction = #selector(openSelection)
 
-        let scroll = NSScrollView()
         scroll.documentView = table
+        scroll.scrollerStyle = .overlay
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
 
+        let resultArea = NSView()
+        emptyMessage.translatesAutoresizingMaskIntoConstraints = false
+        emptyMessage.font = .systemFont(ofSize: 13, weight: .medium)
+        emptyMessage.textColor = .secondaryLabelColor
+        resultArea.addSubview(scroll)
+        resultArea.addSubview(emptyMessage)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: resultArea.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: resultArea.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: resultArea.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: resultArea.bottomAnchor),
+            emptyMessage.centerXAnchor.constraint(equalTo: resultArea.centerXAnchor),
+            emptyMessage.centerYAnchor.constraint(equalTo: resultArea.centerYAnchor)
+        ])
+
+        feedback.font = .systemFont(ofSize: 11, weight: .medium)
         feedback.textColor = .secondaryLabelColor
         feedback.lineBreakMode = .byTruncatingTail
-        let stack = NSStackView(views: [search, scroll, feedback])
+        openButton.bezelStyle = .glass
+        openButton.controlSize = .small
+        openButton.target = self
+        openButton.action = #selector(openSelection)
+        openButton.setAccessibilityLabel("Open selected app")
+        panel.defaultButtonCell = openButton.cell as? NSButtonCell
+        let footer = NSView()
+        feedback.translatesAutoresizingMaskIntoConstraints = false
+        openButton.translatesAutoresizingMaskIntoConstraints = false
+        footer.addSubview(feedback)
+        footer.addSubview(openButton)
+        NSLayoutConstraint.activate([
+            footer.heightAnchor.constraint(equalToConstant: 28),
+            feedback.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 3),
+            feedback.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+            feedback.trailingAnchor.constraint(lessThanOrEqualTo: openButton.leadingAnchor, constant: -16),
+            openButton.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -2),
+            openButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
+        ])
+
+        let stack = NSStackView(views: [glass, resultArea, footer])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
+        stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let content = panel.contentView!
-        content.addSubview(stack)
+        surface.translatesAutoresizingMaskIntoConstraints = false
+        backdrop.addSubview(surface)
+        surface.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
-            search.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            scroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            feedback.widthAnchor.constraint(equalTo: stack.widthAnchor)
+            surface.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
+            surface.topAnchor.constraint(equalTo: backdrop.topAnchor),
+            surface.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: surface.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -14),
+            glass.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            resultArea.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            footer.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
+        icons.countLimit = 96
+        applyAppearance()
+    }
+
+    private func setAppearance(_ selection: LauncherAppearance) {
+        guard selection != appearance else { return }
+        appearance = selection
+        selection.save(to: .standard)
+        applyAppearance()
+        if panel.isVisible { updateResults() }
+    }
+
+    private func applyAppearance() {
+        let layout = appearance.layout
+        let theme = appearance.theme
+        let colors = theme.colors
+        panel.appearance = theme.appearance
+        surface.color = colors.base
+        glass.tintColor = colors.glass
+        glass.cornerRadius = layout == .compact ? 14 : 18
+        headerHeight.constant = layout.searchHeight
+        search.font = .systemFont(ofSize: layout == .compact ? 18 : 22, weight: .medium)
+        search.textColor = colors.text
+        searchIcon.contentTintColor = colors.secondary
+        clearButton.contentTintColor = colors.secondary
+        emptyMessage.textColor = colors.secondary
+        feedback.textColor = colors.secondary
+        table.rowHeight = layout.rowHeight
     }
 
     @objc private func toggleFromMenu() { toggle(receivedAt: GetCurrentEventTime()) }
@@ -215,8 +356,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NS
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
             let area = screen.visibleFrame
             panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2,
-                                          y: area.midY - panel.frame.height / 2))
+                                          y: max(area.minY, area.midY + 120 - panel.frame.height)))
         }
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(search)
         panel.displayIfNeeded()
@@ -253,17 +395,32 @@ final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NS
 
     func controlTextDidChange(_ notification: Notification) { updateResults() }
 
+    @objc private func clearSearch() {
+        search.stringValue = ""
+        panel.makeFirstResponder(search)
+        updateResults()
+    }
+
     private func updateResults() {
+        clearButton.isHidden = search.stringValue.isEmpty
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        results = query.isEmpty ? applications : applications
-            .map { ($0, $0.rank(for: query)) }
-            .filter { $0.1 < 3 }
-            .sorted { $0.1 < $1.1 }
-            .map(\.0)
+        results = LauncherResult.search(query, applications: applications)
         table.reloadData()
-        feedback.stringValue = results.isEmpty
-            ? (query.isEmpty ? "No apps found" : "No matching apps")
-            : "↑↓ Select    ↩ Open    Esc Close"
+        emptyMessage.stringValue = query.isEmpty ? "No apps found" : "No matching apps"
+        emptyMessage.isHidden = !results.isEmpty
+        scroll.isHidden = results.isEmpty
+        openButton.isEnabled = !results.isEmpty
+        feedback.stringValue = "↑↓  Navigate    Esc  Close"
+        var frame = panel.frame
+        let layout = appearance.layout
+        let height = layout.height(resultCount: results.count)
+        if frame.height != height || frame.width != layout.width {
+            frame.origin.y += frame.height - height
+            frame.size = NSSize(width: layout.width, height: height)
+            if let screen = panel.screen { frame.origin.y = max(screen.visibleFrame.minY, frame.origin.y) }
+            panel.setFrame(frame, display: panel.isVisible)
+            if panel.isVisible { panel.invalidateShadow() }
+        }
         if !results.isEmpty {
             table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
             table.scrollRowToVisible(0)
@@ -272,12 +429,29 @@ final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NS
 
     func numberOfRows(in tableView: NSTableView) -> Int { results.count }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let view = LauncherResultRow()
+        view.accent = appearance.theme.colors.accent
+        return view
+    }
+
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-        let app = results[row]
-        let label = NSTextField(labelWithString: app.name)
-        label.font = .systemFont(ofSize: 14)
-        label.toolTip = app.url.path
-        return label
+        let result = results[row]
+        let cell = tableView.makeView(withIdentifier: LauncherResultCell.reuseIdentifier, owner: self)
+            as? LauncherResultCell ?? LauncherResultCell(frame: .zero)
+        switch result {
+        case let .application(app):
+            let key = app.url as NSURL
+            let icon = icons.object(forKey: key) ?? NSWorkspace.shared.icon(forFile: app.url.path)
+            icons.setObject(icon, forKey: key)
+            cell.display(name: result.name, location: app.location, icon: icon, tooltip: app.url.path,
+                         appearance: appearance)
+        case .settings:
+            let icon = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+            cell.display(name: result.name, location: "Global shortcut", icon: icon, tooltip: nil,
+                         appearance: appearance)
+        }
+        return cell
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
@@ -300,7 +474,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NS
 
     @objc private func openSelection() {
         guard !opening, results.indices.contains(table.selectedRow) else { return }
-        let selected = results[table.selectedRow]
+        guard case let .application(selected) = results[table.selectedRow] else {
+            showSettings()
+            return
+        }
         let query = search.stringValue
         dismiss()
         let running = NSWorkspace.shared.runningApplications.first {
@@ -327,15 +504,26 @@ final class Launcher: NSObject, NSApplicationDelegate, NSSearchFieldDelegate, NS
 
 if CommandLine.arguments.contains("--self-check") {
     let app = Application(name: "Café Notes", url: URL(fileURLWithPath: "/Café Notes.app"))
-    precondition(app.rank(for: "CAFE NOTES") == 0)
-    precondition(app.rank(for: "cafe") == 1)
-    precondition(app.rank(for: "notes") == 2)
-    precondition(app.rank(for: "mail") == 3)
+    let result = LauncherResult.application(app)
+    precondition(result.rank(for: "CAFE NOTES") == 0)
+    precondition(result.rank(for: "cafe") == 1)
+    precondition(result.rank(for: "notes") == 2)
+    precondition(result.rank(for: "mail") == 3)
+    let systemSettings = Application(name: "System Settings", url: URL(fileURLWithPath: "/System Settings.app"))
+    precondition(LauncherResult.search("sett", applications: [systemSettings]).map(\.name)
+                 == ["System Settings", "Psst Settings"])
+    precondition(LauncherResult.search("", applications: [systemSettings]).map(\.name) == ["System Settings"])
+    let utility = Application(name: "Terminal", url: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
+    precondition(utility.location == "macOS · Utilities")
     precondition(LauncherShortcut.standard.displayName == "⌃⌥Space")
     let shortcutData = try JSONEncoder().encode(LauncherShortcut.standard)
     let restored = try JSONDecoder().decode(LauncherShortcut.self, from: shortcutData)
     precondition(restored == .standard)
-    print("Search and shortcut checks passed")
+    precondition(LauncherLayout.expanded.height(resultCount: 6) == 406)
+    precondition(LauncherLayout.compact.height(resultCount: 6) == 312)
+    precondition(LauncherLayout.compact.height(resultCount: 0) == 152)
+    precondition(LauncherTheme.allCases.map(\.title) == ["System", "Latte", "Frappé", "Macchiato", "Mocha"])
+    print("Search, shortcut, and appearance checks passed")
 } else {
     let launcher = Launcher()
     NSApplication.shared.setActivationPolicy(.accessory)

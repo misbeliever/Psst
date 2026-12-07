@@ -45,21 +45,26 @@ struct LauncherShortcut: Codable, Equatable {
 }
 
 final class ShortcutSettings: NSObject, NSWindowDelegate {
-    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 150),
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 232),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
     private let button = NSButton(title: "Change…", target: nil, action: nil)
     private let value = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
+    private let themePicker = NSPopUpButton()
+    private let layoutPicker = NSPopUpButton()
     private let update: (LauncherShortcut) -> Bool
+    private let updateAppearance: (LauncherAppearance) -> Void
     private var monitor: Any?
     private var shortcut = LauncherShortcut.standard
     private var isRegistered = false
 
-    init(update: @escaping (LauncherShortcut) -> Bool) {
+    init(update: @escaping (LauncherShortcut) -> Bool, updateAppearance: @escaping (LauncherAppearance) -> Void) {
         self.update = update
+        self.updateAppearance = updateAppearance
         super.init()
         window.title = "Psst Settings"
         window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         window.delegate = self
         window.center()
 
@@ -76,7 +81,27 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         row.alignment = .centerY
 
         message.textColor = .secondaryLabelColor
-        let stack = NSStackView(views: [row, message])
+        themePicker.addItems(withTitles: LauncherTheme.allCases.map(\.title))
+        layoutPicker.addItems(withTitles: LauncherLayout.allCases.map(\.title))
+        themePicker.setAccessibilityLabel("Theme")
+        layoutPicker.setAccessibilityLabel("Window mode")
+        for picker in [themePicker, layoutPicker] {
+            picker.target = self
+            picker.action = #selector(changeAppearance)
+            picker.widthAnchor.constraint(greaterThanOrEqualToConstant: 134).isActive = true
+        }
+        let appearanceGrid = NSGridView(views: [
+            [NSTextField(labelWithString: "Theme"), themePicker],
+            [NSTextField(labelWithString: "Window mode"), layoutPicker]
+        ])
+        appearanceGrid.rowSpacing = 10
+        appearanceGrid.columnSpacing = 16
+        appearanceGrid.column(at: 0).xPlacement = .leading
+        appearanceGrid.column(at: 1).xPlacement = .leading
+
+        let divider = NSBox()
+        divider.boxType = .separator
+        let stack = NSStackView(views: [appearanceGrid, divider, row, message])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -87,16 +112,39 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 25),
+            divider.widthAnchor.constraint(equalTo: stack.widthAnchor),
             message.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
     }
 
-    func show(shortcut: LauncherShortcut, isRegistered: Bool) {
+    func show(shortcut: LauncherShortcut, isRegistered: Bool, appearance: LauncherAppearance) {
+        themePicker.selectItem(at: LauncherTheme.allCases.firstIndex(of: appearance.theme) ?? 0)
+        layoutPicker.selectItem(at: LauncherLayout.allCases.firstIndex(of: appearance.layout) ?? 0)
+        applyTheme(appearance.theme)
         self.shortcut = shortcut
         self.isRegistered = isRegistered
         showCurrentShortcut()
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+    }
+
+    @objc private func changeAppearance() {
+        let themes = LauncherTheme.allCases
+        let layouts = LauncherLayout.allCases
+        guard themes.indices.contains(themePicker.indexOfSelectedItem),
+              layouts.indices.contains(layoutPicker.indexOfSelectedItem) else { return }
+        let appearance = LauncherAppearance(theme: themes[themePicker.indexOfSelectedItem],
+                                            layout: layouts[layoutPicker.indexOfSelectedItem])
+        applyTheme(appearance.theme)
+        updateAppearance(appearance)
+    }
+
+    private func applyTheme(_ theme: LauncherTheme) {
+        window.appearance = theme.appearance
+        window.backgroundColor = theme.colors.base
+        message.textColor = theme.colors.secondary
     }
 
     @objc private func beginRecording() {
