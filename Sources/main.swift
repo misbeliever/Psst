@@ -41,10 +41,42 @@ struct Application {
 }
 
 final class LauncherPanel: NSPanel {
+    var lastDragOrigin: NSPoint?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     override func cancelOperation(_ sender: Any?) { orderOut(sender) }
     override func performClose(_ sender: Any?) { orderOut(sender) }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, let contentView, let container = contentView.superview {
+            let point = container.convert(event.locationInWindow, from: nil)
+            if let hit = contentView.hitTest(point), Self.isDragSurface(hit) {
+                lastDragOrigin = frame.origin
+                performDrag(with: event)
+                return
+            }
+        }
+        super.sendEvent(event)
+    }
+
+    static func isDragSurface(_ hit: NSView) -> Bool {
+        var view: NSView? = hit
+        while let current = view {
+            if let field = current as? NSTextField {
+                if field.isEditable || field.isSelectable { return false }
+            } else if current is NSControl || current is NSTextView || current is NSScrollView {
+                return false
+            }
+            view = current.superview
+        }
+        return true
+    }
+
+    static func restoredOrigin(topLeft: NSPoint, size: NSSize, in area: NSRect) -> NSPoint {
+        NSPoint(x: max(area.minX, min(topLeft.x, area.maxX - size.width)),
+                y: max(area.minY, min(topLeft.y, area.maxY) - size.height))
+    }
 }
 
 final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource,
@@ -54,6 +86,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let search = NSTextField()
     private let searchIcon = NSImageView()
     private let glass = NSGlassEffectView()
+    private let searchContent = NSView()
+    private lazy var searchLeading = searchIcon.leadingAnchor.constraint(equalTo: searchContent.leadingAnchor)
+    private lazy var searchTrailing = searchContent.trailingAnchor.constraint(equalTo: clearButton.trailingAnchor)
+    private lazy var searchIconGap = search.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor)
+    private lazy var searchIconWidth = searchIcon.widthAnchor.constraint(equalToConstant: 22)
+    private lazy var searchCenter = search.centerYAnchor.constraint(equalTo: searchContent.centerYAnchor)
+    private var panelInsets: [NSLayoutConstraint] = []
     private let surface = LauncherSurface()
     private lazy var headerHeight = glass.heightAnchor.constraint(equalToConstant: appearance.layout.searchHeight)
     private var appearance = LauncherAppearance(defaults: .standard)
@@ -63,6 +102,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let emptyMessage = NSTextField(labelWithString: "")
     private let feedback = NSTextField(labelWithString: "↑↓  Navigate    Esc  Close")
     private let openButton = NSButton(title: "Open  ↵", target: nil, action: nil)
+    private let resultArea = NSView()
+    private let footer = NSView()
+    private let panelStack = NSStackView()
+    private lazy var footerHeight = footer.heightAnchor.constraint(equalToConstant: appearance.layout.footerHeight)
+    private lazy var bottomInset = surface.bottomAnchor.constraint(equalTo: panelStack.bottomAnchor)
     private let icons = NSCache<NSURL, NSImage>()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var applications: [Application] = []
@@ -77,6 +121,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private var refreshing = false
     private var opening = false
     private let measure = CommandLine.arguments.contains("--measure")
+    private let positionKey = "launcherTopLeft"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configurePanel()
@@ -180,6 +225,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.delegate = self
+        panel.isMovable = true
 
         let backdrop = NSVisualEffectView()
         backdrop.material = .popover
@@ -203,7 +249,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         search.translatesAutoresizingMaskIntoConstraints = false
 
         searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-        searchIcon.symbolConfiguration = .init(pointSize: 18, weight: .medium)
         searchIcon.contentTintColor = .secondaryLabelColor
         searchIcon.translatesAutoresizingMaskIntoConstraints = false
         clearButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Clear search")
@@ -214,7 +259,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         clearButton.setAccessibilityLabel("Clear search")
         clearButton.translatesAutoresizingMaskIntoConstraints = false
 
-        let searchContent = NSView()
         searchContent.translatesAutoresizingMaskIntoConstraints = false
         searchContent.addSubview(searchIcon)
         searchContent.addSubview(search)
@@ -222,14 +266,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         glass.effectIsInteractive = true
         glass.contentView = searchContent
         NSLayoutConstraint.activate([
-            searchIcon.leadingAnchor.constraint(equalTo: searchContent.leadingAnchor, constant: 16),
+            searchLeading,
             searchIcon.centerYAnchor.constraint(equalTo: searchContent.centerYAnchor),
-            searchIcon.widthAnchor.constraint(equalToConstant: 22),
-            search.heightAnchor.constraint(equalToConstant: 30),
-            search.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 12),
+            searchIconWidth,
+            searchIconGap,
             search.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -8),
-            search.centerYAnchor.constraint(equalTo: searchContent.centerYAnchor),
-            clearButton.trailingAnchor.constraint(equalTo: searchContent.trailingAnchor, constant: -12),
+            searchCenter,
+            searchTrailing,
             clearButton.centerYAnchor.constraint(equalTo: searchContent.centerYAnchor),
             clearButton.widthAnchor.constraint(equalToConstant: 26),
             clearButton.heightAnchor.constraint(equalToConstant: 28),
@@ -255,7 +298,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
-        let resultArea = NSView()
         emptyMessage.translatesAutoresizingMaskIntoConstraints = false
         emptyMessage.font = .systemFont(ofSize: 13, weight: .medium)
         emptyMessage.textColor = .secondaryLabelColor
@@ -273,19 +315,18 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         feedback.font = .systemFont(ofSize: 11, weight: .medium)
         feedback.textColor = .secondaryLabelColor
         feedback.lineBreakMode = .byTruncatingTail
-        openButton.bezelStyle = .glass
+        openButton.isBordered = false
         openButton.controlSize = .small
         openButton.target = self
         openButton.action = #selector(openSelection)
         openButton.setAccessibilityLabel("Open selected app")
         panel.defaultButtonCell = openButton.cell as? NSButtonCell
-        let footer = NSView()
         feedback.translatesAutoresizingMaskIntoConstraints = false
         openButton.translatesAutoresizingMaskIntoConstraints = false
         footer.addSubview(feedback)
         footer.addSubview(openButton)
         NSLayoutConstraint.activate([
-            footer.heightAnchor.constraint(equalToConstant: 28),
+            footerHeight,
             feedback.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 3),
             feedback.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
             feedback.trailingAnchor.constraint(lessThanOrEqualTo: openButton.leadingAnchor, constant: -16),
@@ -293,7 +334,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             openButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
         ])
 
-        let stack = NSStackView(views: [glass, resultArea, footer])
+        let stack = panelStack
+        for view in [glass, resultArea, footer] { stack.addArrangedSubview(view) }
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -301,15 +343,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         surface.translatesAutoresizingMaskIntoConstraints = false
         backdrop.addSubview(surface)
         surface.addSubview(stack)
-        NSLayoutConstraint.activate([
+        panelInsets = [
+            stack.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: stack.trailingAnchor)
+        ]
+        NSLayoutConstraint.activate(panelInsets + [
             surface.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor),
             surface.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
             surface.topAnchor.constraint(equalTo: backdrop.topAnchor),
             surface.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -16),
             stack.topAnchor.constraint(equalTo: surface.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -14),
+            bottomInset,
             glass.widthAnchor.constraint(equalTo: stack.widthAnchor),
             resultArea.widthAnchor.constraint(equalTo: stack.widthAnchor),
             footer.widthAnchor.constraint(equalTo: stack.widthAnchor)
@@ -333,14 +377,28 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         panel.appearance = theme.appearance
         surface.color = colors.base
         glass.tintColor = colors.glass
-        glass.cornerRadius = layout == .compact ? 14 : 18
+        let compact = layout == .compact
+        glass.cornerRadius = compact ? 11 : 18
         headerHeight.constant = layout.searchHeight
-        search.font = .systemFont(ofSize: layout == .compact ? 18 : 22, weight: .medium)
+        searchLeading.constant = compact ? 9 : 16
+        searchTrailing.constant = compact ? 4 : 12
+        searchIconGap.constant = compact ? 6 : 12
+        searchIconWidth.constant = compact ? 18 : 22
+        searchIcon.symbolConfiguration = .init(pointSize: compact ? 14 : 18, weight: .medium)
+        // Nudge the compact field down to align its text optically with the search icon.
+        searchCenter.constant = compact ? -1 : 0
+        for inset in panelInsets { inset.constant = compact ? 12 : 16 }
+        search.font = .systemFont(ofSize: compact ? 16 : 22, weight: .medium)
         search.textColor = colors.text
         searchIcon.contentTintColor = colors.secondary
         clearButton.contentTintColor = colors.secondary
         emptyMessage.textColor = colors.secondary
         feedback.textColor = colors.secondary
+        footerHeight.constant = layout.footerHeight
+        bottomInset.constant = layout.bottomInset
+        panelStack.setCustomSpacing(layout.footerGap, after: resultArea)
+        openButton.font = .systemFont(ofSize: compact ? 12 : 13, weight: .semibold)
+        openButton.contentTintColor = colors.accent
         table.rowHeight = layout.rowHeight
     }
 
@@ -352,8 +410,18 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             return
         }
         search.stringValue = ""
+        panel.lastDragOrigin = nil
         updateResults()
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
+        let screens = NSScreen.screens
+        let savedPosition = UserDefaults.standard.array(forKey: positionKey) as? [Double]
+        if let savedPosition, savedPosition.count == 2, savedPosition.allSatisfy(\.isFinite),
+           let screen = screens.first(where: {
+               $0.frame.contains(NSPoint(x: savedPosition[0] + 1, y: savedPosition[1] - 1))
+           }) {
+            let topLeft = NSPoint(x: savedPosition[0], y: savedPosition[1])
+            panel.setFrameOrigin(LauncherPanel.restoredOrigin(topLeft: topLeft, size: panel.frame.size,
+                                                             in: screen.visibleFrame))
+        } else if let screen = screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
             let area = screen.visibleFrame
             panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2,
                                           y: max(area.minY, area.midY + 120 - panel.frame.height)))
@@ -370,6 +438,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             fflush(stdout)
         }
         refreshApplications()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        let frame = panel.frame
+        guard let lastOrigin = panel.lastDragOrigin, lastOrigin != frame.origin else { return }
+        panel.lastDragOrigin = frame.origin
+        UserDefaults.standard.set([Double(frame.minX), Double(frame.maxY)], forKey: positionKey)
     }
 
     func windowDidResignKey(_ notification: Notification) { panel.orderOut(nil) }
@@ -418,6 +493,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             frame.origin.y += frame.height - height
             frame.size = NSSize(width: layout.width, height: height)
             if let screen = panel.screen { frame.origin.y = max(screen.visibleFrame.minY, frame.origin.y) }
+            panel.lastDragOrigin = nil
             panel.setFrame(frame, display: panel.isVisible)
             if panel.isVisible { panel.invalidateShadow() }
         }
@@ -520,10 +596,21 @@ if CommandLine.arguments.contains("--self-check") {
     let restored = try JSONDecoder().decode(LauncherShortcut.self, from: shortcutData)
     precondition(restored == .standard)
     precondition(LauncherLayout.expanded.height(resultCount: 6) == 406)
-    precondition(LauncherLayout.compact.height(resultCount: 6) == 312)
-    precondition(LauncherLayout.compact.height(resultCount: 0) == 152)
+    precondition(LauncherLayout.compact.height(resultCount: 6) == 287)
+    precondition(LauncherLayout.compact.height(resultCount: 0) == 127)
     precondition(LauncherTheme.allCases.map(\.title) == ["System", "Latte", "Frappé", "Macchiato", "Mocha"])
-    print("Search, shortcut, and appearance checks passed")
+    let display = NSRect(x: -1_000, y: 50, width: 1_000, height: 800)
+    let savedCorner = NSPoint(x: -700, y: 720)
+    for layout in LauncherLayout.allCases {
+        let height = layout.height(resultCount: layout == .compact ? 0 : 6)
+        let size = NSSize(width: 490, height: height)
+        let origin = LauncherPanel.restoredOrigin(topLeft: savedCorner, size: size, in: display)
+        precondition(origin.x == savedCorner.x && origin.y + height == savedCorner.y)
+    }
+    precondition(LauncherPanel.restoredOrigin(topLeft: NSPoint(x: -100, y: 200),
+                                             size: NSSize(width: 490, height: 406), in: display)
+                 == NSPoint(x: -490, y: 50))
+    print("Search, shortcut, appearance, and window position checks passed")
 } else {
     let launcher = Launcher()
     NSApplication.shared.setActivationPolicy(.accessory)

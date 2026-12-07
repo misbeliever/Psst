@@ -39,11 +39,15 @@ enum LauncherLayout: String, CaseIterable {
     var title: String { rawValue.capitalized }
     var width: CGFloat { self == .compact ? 490 : 590 }
     var rowHeight: CGFloat { self == .compact ? 32 : 46 }
-    var searchHeight: CGFloat { self == .compact ? 42 : 52 }
+    var searchHeight: CGFloat { self == .compact ? 34 : 52 }
     var iconSize: CGFloat { self == .compact ? 23 : 30 }
+    var footerHeight: CGFloat { self == .compact ? 22 : 28 }
+    var footerGap: CGFloat { self == .compact ? 4 : 10 }
+    var bottomInset: CGFloat { self == .compact ? 9 : 14 }
 
     func height(resultCount: Int) -> CGFloat {
-        78 + searchHeight + rowHeight * CGFloat(min(max(resultCount, 1), 6))
+        26 + searchHeight + rowHeight * CGFloat(min(max(resultCount, 1), 6))
+            + footerGap + footerHeight + bottomInset
     }
 }
 
