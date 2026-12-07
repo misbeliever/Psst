@@ -1,5 +1,37 @@
 import AppKit
 
+struct LauncherHistory: Codable {
+    private struct Pick: Codable {
+        let query: String
+        let path: String
+    }
+
+    private var picks: [Pick] = []
+
+    mutating func record(_ app: Application, for query: String) {
+        picks.append(Pick(query: Self.queryKey(query), path: app.url.path))
+        if picks.count > 200 { picks.removeFirst(picks.count - 200) }
+    }
+
+    var recencyByPath: [String: Int] {
+        var recency: [String: Int] = [:]
+        for (index, pick) in picks.enumerated() { recency[pick.path] = index }
+        return recency
+    }
+
+    func counts(for query: String) -> [String: Int] {
+        let key = Self.queryKey(query)
+        var counts: [String: Int] = [:]
+        for pick in picks where pick.query == key { counts[pick.path, default: 0] += 1 }
+        return counts
+    }
+
+    private static func queryKey(_ query: String) -> String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+}
+
 enum LauncherResult {
     case application(Application)
     case settings
@@ -11,14 +43,34 @@ enum LauncherResult {
         }
     }
 
-    static func search(_ query: String, applications: [Application]) -> [Self] {
+    private var appPath: String? {
+        guard case let .application(app) = self else { return nil }
+        return app.url.path
+    }
+
+    static func search(_ query: String, applications: [Application], history: LauncherHistory = .init()) -> [Self] {
         let apps = applications.map(Self.application)
-        guard !query.isEmpty else { return apps }
+        if query.isEmpty {
+            let recency = history.recencyByPath
+            guard !recency.isEmpty else { return apps }
+            return applications.sorted {
+                recency[$0.url.path, default: -1] > recency[$1.url.path, default: -1]
+            }.map(Self.application)
+        }
+        let counts = history.counts(for: query)
         return (apps + [.settings])
-            .map { ($0, $0.rank(for: query)) }
-            .filter { $0.1 < 3 }
-            .sorted { $0.1 < $1.1 }
-            .map(\.0)
+            .map { result in
+                let rank = result.rank(for: query)
+                let picks = result.appPath.flatMap { counts[$0] } ?? 0
+                return (result: result, rank: rank, picks: picks)
+            }
+            .filter { $0.rank < 3 }
+            .sorted {
+                if $0.rank == 0 || $1.rank == 0 { return $0.rank < $1.rank }
+                if $0.picks != $1.picks { return $0.picks > $1.picks }
+                return $0.rank < $1.rank
+            }
+            .map(\.result)
     }
 
     func rank(for query: String) -> Int {

@@ -122,6 +122,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private var opening = false
     private let measure = CommandLine.arguments.contains("--measure")
     private let positionKey = "launcherTopLeft"
+    private static let historyKey = "launcherHistory"
+    private var history = UserDefaults.standard.data(forKey: Launcher.historyKey)
+        .flatMap { try? JSONDecoder().decode(LauncherHistory.self, from: $0) } ?? LauncherHistory()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configurePanel()
@@ -479,7 +482,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private func updateResults() {
         clearButton.isHidden = search.stringValue.isEmpty
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        results = LauncherResult.search(query, applications: applications)
+        results = LauncherResult.search(query, applications: applications, history: history)
         table.reloadData()
         emptyMessage.stringValue = query.isEmpty ? "No apps found" : "No matching apps"
         emptyMessage.isHidden = !results.isEmpty
@@ -559,7 +562,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let running = NSWorkspace.shared.runningApplications.first {
             $0.bundleURL?.standardizedFileURL == selected.url
         }
-        if let running, running.activate(options: []) { return }
+        if let running, running.activate(options: []) {
+            recordPick(selected, query: query)
+            return
+        }
         opening = true
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
@@ -572,8 +578,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                     self.search.stringValue = query
                     self.updateResults()
                     self.feedback.stringValue = error.localizedDescription
+                } else {
+                    self.recordPick(selected, query: query)
                 }
             }
+        }
+    }
+
+    private func recordPick(_ app: Application, query: String) {
+        history.record(app, for: query)
+        if let data = try? JSONEncoder().encode(history) {
+            UserDefaults.standard.set(data, forKey: Self.historyKey)
         }
     }
 }
@@ -589,6 +604,24 @@ if CommandLine.arguments.contains("--self-check") {
     precondition(LauncherResult.search("sett", applications: [systemSettings]).map(\.name)
                  == ["System Settings", "Psst Settings"])
     precondition(LauncherResult.search("", applications: [systemSettings]).map(\.name) == ["System Settings"])
+    let calculator = Application(name: "Calculator", url: URL(fileURLWithPath: "/Calculator.app"))
+    let calendar = Application(name: "Calendar", url: URL(fileURLWithPath: "/Calendar.app"))
+    let apps = [calculator, calendar, systemSettings]
+    var history = LauncherHistory()
+    history.record(calendar, for: " CÁL ")
+    history.record(calendar, for: "cal")
+    history.record(calculator, for: "cal")
+    let savedHistory = try JSONEncoder().encode(history)
+    let learnedHistory = try JSONDecoder().decode(LauncherHistory.self, from: savedHistory)
+    precondition(LauncherResult.search("cal", applications: apps, history: learnedHistory).map(\.name)
+                 == ["Calendar", "Calculator"])
+    precondition(LauncherResult.search("calc", applications: apps, history: learnedHistory).map(\.name)
+                 == ["Calculator"])
+    history.record(calendar, for: "")
+    precondition(LauncherResult.search("", applications: apps, history: history).map(\.name)
+                 == ["Calendar", "Calculator", "System Settings"])
+    precondition(LauncherResult.search("", applications: [systemSettings, calendar], history: learnedHistory).map(\.name)
+                 == ["Calendar", "System Settings"])
     let utility = Application(name: "Terminal", url: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
     precondition(utility.location == "macOS · Utilities")
     precondition(LauncherShortcut.standard.displayName == "⌃⌥Space")
@@ -610,7 +643,7 @@ if CommandLine.arguments.contains("--self-check") {
     precondition(LauncherPanel.restoredOrigin(topLeft: NSPoint(x: -100, y: 200),
                                              size: NSSize(width: 490, height: 406), in: display)
                  == NSPoint(x: -490, y: 50))
-    print("Search, shortcut, appearance, and window position checks passed")
+    print("Search, history, shortcut, appearance, and window position checks passed")
 } else {
     let launcher = Launcher()
     NSApplication.shared.setActivationPolicy(.accessory)
