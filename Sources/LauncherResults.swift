@@ -82,7 +82,7 @@ final class LauncherResultCell: NSTableCellView {
             addSubview(view)
         }
         NSLayoutConstraint.activate([
-            appIcon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            appIcon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             appIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
             iconWidth,
             iconHeight,
@@ -122,8 +122,5 @@ final class LauncherResultRow: NSTableRowView {
         accent.withAlphaComponent(contrast ? 0.42 : 0.22).setFill()
         let radius: CGFloat = bounds.height < 40 ? 9 : 12
         NSBezierPath(roundedRect: selection, xRadius: radius, yRadius: radius).fill()
-        accent.setFill()
-        let marker = NSRect(x: selection.minX + 5, y: selection.midY - 9, width: 3, height: 18)
-        NSBezierPath(roundedRect: marker, xRadius: 1.5, yRadius: 1.5).fill()
     }
 }
