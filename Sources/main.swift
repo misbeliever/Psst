@@ -322,7 +322,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         openButton.controlSize = .small
         openButton.target = self
         openButton.action = #selector(openSelection)
-        openButton.setAccessibilityLabel("Open selected app")
         panel.defaultButtonCell = openButton.cell as? NSButtonCell
         feedback.translatesAutoresizingMaskIntoConstraints = false
         openButton.translatesAutoresizingMaskIntoConstraints = false
@@ -487,7 +486,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         emptyMessage.stringValue = query.isEmpty ? "No apps found" : "No matching apps"
         emptyMessage.isHidden = !results.isEmpty
         scroll.isHidden = results.isEmpty
-        openButton.isEnabled = !results.isEmpty
         feedback.stringValue = "↑↓  Navigate    Esc  Close"
         var frame = panel.frame
         let layout = appearance.layout
@@ -504,9 +502,32 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
             table.scrollRowToVisible(0)
         }
+        updateSelectionAction()
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { results.count }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        updateSelectionAction()
+    }
+
+    private func updateSelectionAction() {
+        let row = table.selectedRow
+        let hasSelection = results.indices.contains(row)
+        var action = "Open"
+        if hasSelection, case let .application(app) = results[row], runningApplication(for: app) != nil {
+            action = "Switch"
+        }
+        openButton.isEnabled = hasSelection
+        openButton.title = "\(action)  ↵"
+        openButton.setAccessibilityLabel(action)
+    }
+
+    private func runningApplication(for app: Application) -> NSRunningApplication? {
+        NSWorkspace.shared.runningApplications.first {
+            $0.bundleURL?.standardizedFileURL == app.url
+        }
+    }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let view = LauncherResultRow()
@@ -559,10 +580,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
         let query = search.stringValue
         dismiss()
-        let running = NSWorkspace.shared.runningApplications.first {
-            $0.bundleURL?.standardizedFileURL == selected.url
-        }
-        if let running, running.activate(options: []) {
+        if let running = runningApplication(for: selected), running.activate(options: []) {
             recordPick(selected, query: query)
             return
         }
