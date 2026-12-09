@@ -286,12 +286,16 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
     private let clipboardSwitch = NSSwitch()
     private let clipboardInfo = NSTextField(wrappingLabelWithString: "")
-    private let clearClipboardButton = NSButton(title: "Clear History", target: nil, action: nil)
+    private let clearClipboardButton = NSButton(title: "Clear", target: nil, action: nil)
 
     private let update: (LauncherShortcut) -> Bool
     private let updateAppearance: (LauncherAppearance) -> Void
     private let clipboard: ClipboardHistory
     private let updateClipboard: () -> Bool
+    var onClose: (() -> Void)?
+    var isVisible: Bool { window.isVisible }
+    var windowFrame: NSRect { window.frame }
+    var windowScreen: NSScreen? { window.screen }
 
     private var monitor: Any?
     private var shortcut = LauncherShortcut.standard
@@ -431,7 +435,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         let shortcutRow = makeCardRow(left: shortcutLeft, right: shortcutRight)
         populateCard(shortcutsCard, rows: [shortcutRow])
 
-        // 4. Clipboard History card
+        // 4. Single-row Clipboard History card
         let clipboardLabel = makePrimaryLabel("Save clipboard history")
         clipboardInfo.font = .systemFont(ofSize: 11.5, weight: .regular)
         let clipboardTextStack = NSStackView(views: [clipboardLabel, clipboardInfo])
@@ -439,25 +443,23 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         clipboardTextStack.alignment = .leading
         clipboardTextStack.spacing = 3
 
+        clearClipboardButton.target = self
+        clearClipboardButton.action = #selector(clearClipboardHistory)
+        clearClipboardButton.bezelStyle = .rounded
+        clearClipboardButton.controlSize = .small
+        clearClipboardButton.setAccessibilityLabel("Clear clipboard history")
+
         clipboardSwitch.target = self
         clipboardSwitch.action = #selector(changeClipboard)
         clipboardSwitch.setAccessibilityLabel("Save clipboard history")
 
-        let clipboardToggleRow = makeCardRow(left: clipboardTextStack, right: clipboardSwitch)
+        let clipboardControls = NSStackView(views: [clearClipboardButton, clipboardSwitch])
+        clipboardControls.orientation = .horizontal
+        clipboardControls.alignment = .centerY
+        clipboardControls.spacing = 10
 
-        clearClipboardButton.target = self
-        clearClipboardButton.action = #selector(clearClipboardHistory)
-        clearClipboardButton.bezelStyle = .rounded
-        let clearRow = NSView()
-        clearClipboardButton.translatesAutoresizingMaskIntoConstraints = false
-        clearRow.addSubview(clearClipboardButton)
-        NSLayoutConstraint.activate([
-            clearClipboardButton.trailingAnchor.constraint(equalTo: clearRow.trailingAnchor),
-            clearClipboardButton.topAnchor.constraint(equalTo: clearRow.topAnchor),
-            clearClipboardButton.bottomAnchor.constraint(equalTo: clearRow.bottomAnchor)
-        ])
-
-        populateCard(clipboardCard, rows: [clipboardToggleRow, clearRow])
+        let clipboardRow = makeCardRow(left: clipboardTextStack, right: clipboardControls)
+        populateCard(clipboardCard, rows: [clipboardRow])
 
         for heading in [appearanceHeading, shortcutsHeading, clipboardHeading] {
             heading.font = .systemFont(ofSize: 11.5, weight: .semibold)
@@ -608,7 +610,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
     @objc private func clearClipboardHistory() {
         clipboard.clear()
-        clearClipboardButton.isEnabled = false
+        clearClipboardButton.isHidden = true
         clipboardInfo.stringValue = "Clipboard history cleared."
     }
 
@@ -619,6 +621,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
     private func showClipboardSettings(shortcutRegistered: Bool) {
         clipboardSwitch.state = clipboard.isEnabled ? .on : .off
+        clearClipboardButton.isHidden = clipboard.entries.isEmpty
         clearClipboardButton.isEnabled = !clipboard.entries.isEmpty
         if clipboard.isEnabled {
             let shortcut = LauncherShortcut.clipboard.displayName
@@ -736,5 +739,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         stopRecording()
         mascot.resetGaze()
     }
-    func windowWillClose(_ notification: Notification) { stopRecording() }
+    func windowWillClose(_ notification: Notification) {
+        stopRecording()
+        onClose?()
+    }
 }

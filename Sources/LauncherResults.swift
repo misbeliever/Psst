@@ -101,13 +101,44 @@ enum LauncherResult {
     private struct Token {
         let char: Character
         let isWordStart: Bool
+        let sourceIndex: Int
+    }
+
+    func matchedIndices(for query: String) -> [Int] {
+        let foldedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        guard !foldedQuery.isEmpty else { return [] }
+        let queryChars = Array(foldedQuery)
+        let tokens = Self.tokens(for: name)
+        let compactQuery = queryChars.filter { !$0.isWhitespace }
+
+        if let index = Self.substringIndex(of: queryChars, in: tokens) {
+            if index == 0 {
+                return (0..<queryChars.count).map { tokens[$0].sourceIndex }
+            }
+            if let wordStart = Self.substringIndex(of: queryChars, in: tokens, wordStartOnly: true) {
+                return (wordStart..<(wordStart + queryChars.count)).map { tokens[$0].sourceIndex }
+            }
+            if !compactQuery.isEmpty, let boundary = Self.wordBoundaryIndices(compactQuery, in: tokens) {
+                return boundary.map { tokens[$0].sourceIndex }
+            }
+            return (index..<(index + queryChars.count)).map { tokens[$0].sourceIndex }
+        }
+        guard !compactQuery.isEmpty else { return [] }
+        if let boundary = Self.wordBoundaryIndices(compactQuery, in: tokens) {
+            return boundary.map { tokens[$0].sourceIndex }
+        }
+        if compactQuery.count >= 3, let subseq = Self.subsequenceIndices(compactQuery, in: tokens) {
+            return subseq.map { tokens[$0].sourceIndex }
+        }
+        return []
     }
 
     private static func tokens(for text: String) -> [Token] {
         var result: [Token] = []
         result.reserveCapacity(text.count)
         var previous: Character?
-        for character in text {
+        for (sourceIndex, character) in text.enumerated() {
             let isWordStart: Bool
             if let previous {
                 let prevAlnum = previous.isLetter || previous.isNumber
@@ -119,7 +150,7 @@ enum LauncherResult {
             }
             let folded = String(character).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             for (offset, foldedChar) in folded.enumerated() {
-                result.append(Token(char: foldedChar, isWordStart: offset == 0 && isWordStart))
+                result.append(Token(char: foldedChar, isWordStart: offset == 0 && isWordStart, sourceIndex: sourceIndex))
             }
             previous = character
         }
@@ -161,13 +192,45 @@ enum LauncherResult {
         return false
     }
 
-    private static func matchesSubsequence(_ query: [Character], in tokens: [Token]) -> Bool {
-        var index = 0
-        for token in tokens where token.char == query[index] {
-            index += 1
-            if index == query.count { return true }
+    private static func wordBoundaryIndices(_ query: [Character], in tokens: [Token]) -> [Int]? {
+        let m = query.count
+        guard m > 0 else { return nil }
+        var seen = [[Int]?](repeating: nil, count: m)
+        var prev = [[Int]?](repeating: nil, count: m)
+        for (index, token) in tokens.enumerated() {
+            var next = [[Int]?](repeating: nil, count: m)
+            for j in 0..<m where token.char == query[j] {
+                if j == 0 {
+                    if token.isWordStart { next[0] = [index] }
+                } else if let prior = prev[j - 1] {
+                    next[j] = prior + [index]
+                } else if token.isWordStart, let prior = seen[j - 1] {
+                    next[j] = prior + [index]
+                }
+            }
+            if let complete = next[m - 1] { return complete }
+            for j in 0..<m where seen[j] == nil && next[j] != nil {
+                seen[j] = next[j]
+            }
+            prev = next
         }
-        return false
+        return nil
+    }
+
+    private static func subsequenceIndices(_ query: [Character], in tokens: [Token]) -> [Int]? {
+        var matched: [Int] = []
+        matched.reserveCapacity(query.count)
+        var index = 0
+        for (tokenIndex, token) in tokens.enumerated() where token.char == query[index] {
+            matched.append(tokenIndex)
+            index += 1
+            if index == query.count { return matched }
+        }
+        return nil
+    }
+
+    private static func matchesSubsequence(_ query: [Character], in tokens: [Token]) -> Bool {
+        subsequenceIndices(query, in: tokens) != nil
     }
 }
 
@@ -234,6 +297,7 @@ final class LauncherResultCell: NSTableCellView {
     private let titleRow = NSStackView()
     private let location = NSTextField(labelWithString: "")
     private let shortcutHint = NSTextField(labelWithString: "")
+    private let compactReturnHint = NSTextField(labelWithString: "↵")
     private let actionBadge = SelectedActionBadge()
     private let trailingContainer = NSView()
     private var isCompact = false
@@ -286,11 +350,17 @@ final class LauncherResultCell: NSTableCellView {
         shortcutHint.setContentHuggingPriority(.required, for: .horizontal)
         shortcutHint.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        compactReturnHint.font = .monospacedSystemFont(ofSize: 11.5, weight: .semibold)
+        compactReturnHint.alignment = .right
+        compactReturnHint.isHidden = true
+        compactReturnHint.setContentHuggingPriority(.required, for: .horizontal)
+        compactReturnHint.setContentCompressionResistancePriority(.required, for: .horizontal)
+
         actionBadge.isHidden = true
         actionBadge.setContentHuggingPriority(.required, for: .horizontal)
         actionBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        for view in [shortcutHint, actionBadge] as [NSView] {
+        for view in [shortcutHint, compactReturnHint, actionBadge] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             trailingContainer.addSubview(view)
         }
@@ -298,6 +368,9 @@ final class LauncherResultCell: NSTableCellView {
             shortcutHint.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
             shortcutHint.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
             shortcutHint.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
+            compactReturnHint.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
+            compactReturnHint.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+            compactReturnHint.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
             actionBadge.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
             actionBadge.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
             actionBadge.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
@@ -323,7 +396,7 @@ final class LauncherResultCell: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    func display(name: String, location: String, icon: NSImage?, tooltip: String?,
+    func display(name: String, matchedIndices: Set<Int>, location: String, icon: NSImage?, tooltip: String?,
                  isRunning: Bool, actionLabel: String, shortcutNumber: Int?,
                  isSelected: Bool, appearance: LauncherAppearance) {
         let compact = appearance.layout == .compact
@@ -331,24 +404,49 @@ final class LauncherResultCell: NSTableCellView {
             NSLayoutConstraint.deactivate(isCompact ? compactConstraints : expandedConstraints)
             NSLayoutConstraint.activate(compact ? compactConstraints : expandedConstraints)
             self.location.alignment = compact ? .right : .left
-            self.name.font = .systemFont(ofSize: compact ? 13 : 14, weight: .semibold)
             self.location.font = .systemFont(ofSize: compact ? 11 : 11.5, weight: .medium)
             isCompact = compact
         }
         let palette = appearance.theme.palette
+        let nameSize: CGFloat = compact ? 13 : 14
         iconWidth.constant = appearance.layout.iconSize
         iconHeight.constant = appearance.layout.iconSize
-        self.name.textColor = palette.text
         self.location.textColor = palette.subtext
         runningDot.color = palette.green
         runningDot.isHidden = !isRunning
         appIcon.image = icon
-        self.name.stringValue = name
+
+        if matchedIndices.isEmpty {
+            self.name.font = .systemFont(ofSize: nameSize, weight: .semibold)
+            self.name.textColor = palette.text
+            self.name.stringValue = name
+        } else {
+            let baseFont = NSFont.systemFont(ofSize: nameSize, weight: .semibold)
+            let matchFont = NSFont.systemFont(ofSize: nameSize, weight: .bold)
+            let attributed = NSMutableAttributedString(
+                string: name,
+                attributes: [.font: baseFont, .foregroundColor: palette.text]
+            )
+            var utf16Offset = 0
+            for (index, character) in name.enumerated() {
+                let utf16Length = character.utf16.count
+                if matchedIndices.contains(index) {
+                    attributed.addAttributes(
+                        [.foregroundColor: palette.accent, .font: matchFont],
+                        range: NSRange(location: utf16Offset, length: utf16Length)
+                    )
+                }
+                utf16Offset += utf16Length
+            }
+            self.name.attributedStringValue = attributed
+        }
+
         self.location.stringValue = location
         toolTip = tooltip
 
         actionBadge.theme = appearance.theme
         actionBadge.text = "\(actionLabel) ↵"
+        compactReturnHint.textColor = palette.accent
         shortcutHint.textColor = palette.muted.withAlphaComponent(0.82)
         currentShortcutText = shortcutNumber.map { "⌘\($0)" }
         shortcutHint.stringValue = currentShortcutText ?? ""
@@ -358,18 +456,46 @@ final class LauncherResultCell: NSTableCellView {
     func setSelectedState(_ selected: Bool) {
         isRowSelected = selected
         actionBadge.isHidden = !selected || isCompact
+        compactReturnHint.isHidden = !selected || !isCompact
         shortcutHint.isHidden = selected || currentShortcutText == nil
     }
 }
 
 final class LauncherResultRow: NSTableRowView {
     var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
+    private var isHovered = false { didSet { if oldValue != isHovered { needsDisplay = true } } }
 
     override var isSelected: Bool {
         didSet {
             guard numberOfColumns > 0, let cell = view(atColumn: 0) as? LauncherResultCell else { return }
             cell.setSelectedState(isSelected)
         }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited],
+            owner: self, userInfo: nil
+        ))
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        guard isHovered, !isSelected else { return }
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let rect = bounds.insetBy(dx: 0.5, dy: 2)
+        let radius: CGFloat = bounds.height < 40 ? 9 : 12
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        let fill: NSColor = isLight
+            ? theme.palette.surface0.withAlphaComponent(0.45)
+            : NSColor.white.withAlphaComponent(0.055)
+        fill.setFill()
+        path.fill()
     }
 
     override func drawSelection(in dirtyRect: NSRect) {

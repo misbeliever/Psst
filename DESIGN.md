@@ -19,15 +19,15 @@ Psst is a native macOS launcher built around four core values: **speed**, **simp
 - **Small, readable modules.** Keep each file focused on one clear responsibility so the whole app can be understood in minutes.
 
 ## 3. Buttery-Smooth Action
-- **Keyboard-first, zero friction.** Opening, filtering, navigating (`↑`/`↓`), acting (`↵`), stepping back (`Esc`), and dismissing should require zero pointer movement and zero hesitation.
+- **Keyboard-first, zero friction.** Opening, filtering, navigating (`↑`/`↓`), jumping directly (`⌘1`–`⌘6`), acting (`↵`), opening Settings (`⌘,`), stepping back (`Esc`), and dismissing should require zero pointer movement and zero hesitation—while subtle pointer hover feedback keeps mouse interaction equally responsive.
 - **Non-blocking motion.** Any animation should feel crisp, physical, and interruptible—never blocking input, delaying focus, or getting in the way of fast typing—and should always respect `Reduce Motion`.
 - **Predictable, forgiving search with clear match feedback.** Match exact names, prefixes, word boundaries, acronyms (`ss`, `vsc`), and abbreviations (`trml`) cleanly—without noisy false positives on 1–2 character queries—and learn from recent picks without ever letting history override an exact match. Subtly highlight matched characters in result rows so acronym and word-boundary hits read instantly.
 - **Direct, honest feedback.** Show **Switch** for running apps and **Open** for closed ones; disable actions that don't apply; surface shortcut conflicts clearly rather than failing silently.
 
 ## 4. Native macOS Craft
-- **Feel built into macOS.** Non-activating floating panel, continuous corners, vibrancy and glass materials, crisp typography, and full support for both System appearance and curated themes (Catppuccin) in Expanded and Compact layouts.
-- **Respect the user's environment.** Remember where the user drags the panel, clamp it to visible screen bounds, and honor `Reduce Transparency`, `Increase Contrast`, and `Reduce Motion`.
-- **Restrained personality.** Delightful details like Midnight Peek belong where they add charm without slowing down or distracting from the core launch flow.
+- **Feel built into macOS.** Non-activating floating panel, continuous corners, vibrancy and glass materials with user-adjustable glass opacity (clamped for legibility, slightly higher contrast in Settings), crisp typography, and full support for both System appearance and curated themes (Catppuccin) in Expanded and Compact layouts.
+- **Respect the user's environment.** Remember where the user drags the panel, clamp it to visible screen bounds, and honor `Reduce Transparency` (forcing opaque surfaces), `Increase Contrast`, and `Reduce Motion`.
+- **Restrained personality.** Midnight Peek unifies the app icon, template menu-bar icon, interactive Settings mascot, and quiet Settings trigger in the launcher header—adding charm without slowing down or distracting from the core launch flow.
 
 ## 5. Private & Local-First
 - **Zero network, zero telemetry.** Everything stays on the user's Mac.

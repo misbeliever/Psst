@@ -93,6 +93,16 @@ final class MidnightPeek: NSView {
         return image
     }
 
+    /// Small themed Midnight Peek tile icon for the Psst Settings search result row.
+    static func settingsRowIcon(theme: LauncherTheme) -> NSImage {
+        NSImage(size: NSSize(width: 30, height: 30), flipped: true) { rect in
+            let view = MidnightPeek(frame: rect)
+            view.theme = theme
+            view.draw(rect)
+            return true
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }

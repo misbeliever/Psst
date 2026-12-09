@@ -64,12 +64,18 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private var showingClipboard = false
     private var clipboardHotKey: EventHotKeyRef?
     private var settingsLoaded = false
-    private lazy var settings = ShortcutSettings(
-        update: { [weak self] in self?.setShortcut($0) ?? false },
-        updateAppearance: { [weak self] in self?.setAppearance($0) },
-        clipboard: clipboard,
-        updateClipboard: { [weak self] in self?.handleClipboardPreferenceChange() ?? false }
-    )
+    private var previewingFromSettings = false
+    private var settingsIconCache: (theme: LauncherTheme, image: NSImage)?
+    private lazy var settings: ShortcutSettings = {
+        let controller = ShortcutSettings(
+            update: { [weak self] in self?.setShortcut($0) ?? false },
+            updateAppearance: { [weak self] in self?.setAppearance($0) },
+            clipboard: clipboard,
+            updateClipboard: { [weak self] in self?.handleClipboardPreferenceChange() ?? false }
+        )
+        controller.onClose = { [weak self] in self?.endSettingsPreview() }
+        return controller
+    }()
     private var eventHandler: EventHandlerRef?
     private var refreshing = false
     private var opening = false
@@ -439,12 +445,19 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private func setAppearance(_ selection: LauncherAppearance) {
         guard selection != appearance else { return }
         let layoutChanged = selection.layout != appearance.layout
+        let themeChanged = selection.theme != appearance.theme
         appearance = selection
         selection.save(to: .standard)
         applyAppearance()
+        if settingsLoaded, settings.isVisible, !panel.isVisible {
+            showSettingsPreview()
+            return
+        }
         if panel.isVisible {
-            if layoutChanged { updateResults() }
-            else {
+            if layoutChanged {
+                updateResults()
+                if previewingFromSettings { positionPreviewNextToSettings() }
+            } else if themeChanged {
                 let selected = table.selectedRow
                 table.reloadData()
                 if results.indices.contains(selected) {
@@ -452,6 +465,37 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                 }
             }
         }
+    }
+
+    private func showSettingsPreview() {
+        previewingFromSettings = true
+        setClipboardMode(false)
+        updateResults()
+        positionPreviewNextToSettings()
+        panel.orderFront(nil)
+        panel.displayIfNeeded()
+        refreshApplications()
+    }
+
+    private func positionPreviewNextToSettings() {
+        guard settingsLoaded, let area = (settings.windowScreen ?? NSScreen.main)?.visibleFrame else { return }
+        let sFrame = settings.windowFrame
+        let size = panel.frame.size
+        let gap: CGFloat = 18
+        var x = sFrame.minX - size.width - gap
+        if x < area.minX + 12 {
+            x = min(area.maxX - size.width - 12, sFrame.maxX + gap)
+        }
+        x = max(area.minX + 12, x)
+        let y = max(area.minY + 12, min(sFrame.maxY - size.height, area.maxY - size.height - 12))
+        panel.lastDragOrigin = nil
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    private func endSettingsPreview() {
+        guard previewingFromSettings else { return }
+        previewingFromSettings = false
+        panel.orderOut(nil)
     }
 
     private func applyAppearance() {
@@ -576,11 +620,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private func toggle(receivedAt: EventTime, clipboardMode: Bool = false) {
-        if panel.isVisible {
+        if panel.isVisible, !previewingFromSettings {
             if showingClipboard == clipboardMode { dismiss() }
             else { setClipboardMode(clipboardMode) }
             return
         }
+        previewingFromSettings = false
         setClipboardMode(clipboardMode)
         panel.lastDragOrigin = nil
         updateResults()
@@ -681,9 +726,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         UserDefaults.standard.set([Double(frame.minX), Double(frame.maxY)], forKey: positionKey)
     }
 
-    func windowDidResignKey(_ notification: Notification) { panel.orderOut(nil) }
+    func windowDidResignKey(_ notification: Notification) {
+        guard !previewingFromSettings else { return }
+        panel.orderOut(nil)
+    }
 
     private func dismiss() {
+        previewingFromSettings = false
         panel.orderOut(nil)
     }
 
@@ -824,25 +873,33 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let isSelected = tableView.selectedRow == row
         let shortcutNumber = row < 6 ? row + 1 : nil
         let action = actionTitle(for: result)
+        let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matched = query.isEmpty ? Set<Int>() : Set(result.matchedIndices(for: query))
         switch result {
         case let .application(app):
             let key = app.url as NSURL
             let icon = icons.object(forKey: key) ?? NSWorkspace.shared.icon(forFile: app.url.path)
             icons.setObject(icon, forKey: key)
             let isRunning = runningBundleURLs.contains(app.url)
-            cell.display(name: result.name, location: app.location, icon: icon, tooltip: app.url.path,
-                         isRunning: isRunning, actionLabel: action, shortcutNumber: shortcutNumber,
-                         isSelected: isSelected, appearance: appearance)
+            cell.display(name: result.name, matchedIndices: matched, location: app.location, icon: icon,
+                         tooltip: app.url.path, isRunning: isRunning, actionLabel: action,
+                         shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         case .settings:
-            let icon = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-            cell.display(name: result.name, location: "Preferences", icon: icon, tooltip: nil,
-                         isRunning: false, actionLabel: action, shortcutNumber: shortcutNumber,
+            let icon: NSImage
+            if let cached = settingsIconCache, cached.theme == appearance.theme {
+                icon = cached.image
+            } else {
+                icon = MidnightPeek.settingsRowIcon(theme: appearance.theme)
+                settingsIconCache = (appearance.theme, icon)
+            }
+            cell.display(name: result.name, matchedIndices: matched, location: "Preferences", icon: icon,
+                         tooltip: nil, isRunning: false, actionLabel: action, shortcutNumber: shortcutNumber,
                          isSelected: isSelected, appearance: appearance)
         case .clipboardHistory, .clipboardEntry:
             let icon = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
-            cell.display(name: result.name, location: showingClipboard ? "Text" : "Command", icon: icon,
-                         tooltip: nil, isRunning: false, actionLabel: action, shortcutNumber: shortcutNumber,
-                         isSelected: isSelected, appearance: appearance)
+            cell.display(name: result.name, matchedIndices: matched, location: showingClipboard ? "Text" : "Command",
+                         icon: icon, tooltip: nil, isRunning: false, actionLabel: action,
+                         shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         }
         return cell
     }
