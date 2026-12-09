@@ -52,6 +52,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     private var appearance = LauncherAppearance(defaults: .standard)
     private let icons = NSCache<NSURL, NSImage>()
+    private var paneIcons: [String: NSImage] = [:]
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var applications: [Application] = []
     private var results: [LauncherResult] = []
@@ -852,7 +853,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private func actionTitle(for result: LauncherResult) -> String {
         switch result {
         case let .application(app): runningBundleURLs.contains(app.url) ? "Switch" : "Open"
-        case .settings, .clipboardHistory: "Open"
+        case .systemSetting, .settings, .clipboardHistory: "Open"
         case .clipboardEntry: "Copy"
         }
     }
@@ -894,6 +895,15 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             let isRunning = runningBundleURLs.contains(app.url)
             cell.display(name: result.name, matchedIndices: matched, location: app.location, icon: icon,
                          tooltip: app.url.path, isRunning: isRunning, actionLabel: action,
+                         shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
+        case let .systemSetting(pane):
+            let icon = paneIcons[pane.extensionID] ?? {
+                let image = pane.iconImage()
+                paneIcons[pane.extensionID] = image
+                return image
+            }()
+            cell.display(name: pane.name, matchedIndices: matched, location: pane.section, icon: icon,
+                         tooltip: pane.url.absoluteString, isRunning: false, actionLabel: action,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         case .settings:
             let icon: NSImage
@@ -943,6 +953,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let selected: Application
         switch results[table.selectedRow] {
         case let .application(app): selected = app
+        case let .systemSetting(pane):
+            dismiss()
+            if !NSWorkspace.shared.open(pane.url) {
+                if !panel.isVisible { toggleFromMenu() }
+                showTransientError("Couldn’t open \(pane.name)")
+            }
+            return
         case .settings: showSettings(); return
         case .clipboardHistory: openClipboard(); return
         case let .clipboardEntry(text):

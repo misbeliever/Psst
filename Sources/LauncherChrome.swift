@@ -20,14 +20,19 @@ final class LauncherSurface: NSView {
         palette.base.withAlphaComponent(alpha).setFill()
         bounds.fill()
 
-        // Delicate top-down Liquid Glass sheen — stronger when glass is clearer.
+        // Delicate top-down Liquid Glass sheen — subtly tinted with the theme accent on Catppuccin themes.
         if !reduceTransparency {
             let sheenAlpha: CGFloat = isLight
                 ? max(0.08, (1.0 - alpha) * 0.28)
-                : max(0.03, (1.0 - alpha) * 0.14)
-            let sheen = NSGradient(starting: NSColor.white.withAlphaComponent(sheenAlpha),
-                                   ending: NSColor.white.withAlphaComponent(0))
-            let topBand = NSRect(x: 0, y: bounds.height * 0.58, width: bounds.width, height: bounds.height * 0.42)
+                : max(0.05, (1.0 - alpha) * 0.16)
+            let sheenBase: NSColor = if theme == .system || isLight {
+                .white
+            } else {
+                NSColor.white.blended(withFraction: 0.35, of: palette.accent) ?? .white
+            }
+            let sheen = NSGradient(starting: sheenBase.withAlphaComponent(sheenAlpha),
+                                   ending: sheenBase.withAlphaComponent(0))
+            let topBand = NSRect(x: 0, y: bounds.height * 0.56, width: bounds.width, height: bounds.height * 0.44)
             sheen?.draw(in: topBand, angle: -90)
         }
 

@@ -36,6 +36,7 @@ struct LauncherHistory: Codable {
 
 enum LauncherResult {
     case application(Application)
+    case systemSetting(SystemSettingPane)
     case settings
     case clipboardHistory
     case clipboardEntry(String)
@@ -43,6 +44,7 @@ enum LauncherResult {
     var name: String {
         switch self {
         case let .application(app): app.name
+        case let .systemSetting(pane): pane.name
         case .settings: "Psst Settings"
         case .clipboardHistory: "Clipboard History"
         case let .clipboardEntry(text): String(text.prefix(240)).components(separatedBy: .newlines).joined(separator: " ")
@@ -64,7 +66,8 @@ enum LauncherResult {
             }.map(Self.application)
         }
         let counts = history.counts(for: query)
-        return (apps + [.settings, .clipboardHistory])
+        let panes = SystemSettingPane.all.map(Self.systemSetting)
+        return (apps + [.settings, .clipboardHistory] + panes)
             .compactMap { result -> (result: Self, rank: Int, picks: Int)? in
                 guard let rank = result.rank(for: query) else { return nil }
                 let picks = result.appPath.flatMap { counts[$0] } ?? 0
@@ -79,11 +82,30 @@ enum LauncherResult {
     }
 
     func rank(for query: String) -> Int? {
+        if let nameRank = Self.rank(text: name, for: query) {
+            return nameRank
+        }
+        guard case let .systemSetting(pane) = self else { return nil }
+        var bestAliasRank: Int?
+        for alias in pane.aliases {
+            if let aliasRank = Self.rank(text: alias, for: query), aliasRank <= 2 {
+                let adjusted = aliasRank == 0 ? 1 : 4
+                if let current = bestAliasRank {
+                    bestAliasRank = min(current, adjusted)
+                } else {
+                    bestAliasRank = adjusted
+                }
+            }
+        }
+        return bestAliasRank
+    }
+
+    private static func rank(text: String, for query: String) -> Int? {
         let foldedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
         guard !foldedQuery.isEmpty else { return nil }
         let queryChars = Array(foldedQuery)
-        let tokens = Self.tokens(for: name)
+        let tokens = Self.tokens(for: text)
         let compactQuery = queryChars.filter { !$0.isWhitespace }
 
         if let index = Self.substringIndex(of: queryChars, in: tokens) {

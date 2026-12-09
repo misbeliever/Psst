@@ -68,7 +68,7 @@ enum LauncherTheme: String, CaseIterable {
                 text: .rgb(0xc6d0f5),
                 subtext: .rgb(0xb5bfe2),
                 muted: .rgb(0xa5adce),
-                accent: .rgb(0xca9ee6),
+                accent: .rgb(0x81c8be),
                 green: .rgb(0xa6d189),
                 isLight: false
             )
@@ -82,7 +82,7 @@ enum LauncherTheme: String, CaseIterable {
                 text: .rgb(0xcad3f5),
                 subtext: .rgb(0xb8c0e0),
                 muted: .rgb(0xa5adcb),
-                accent: .rgb(0xc6a0f6),
+                accent: .rgb(0xf5a97f),
                 green: .rgb(0xa6da95),
                 isLight: false
             )
