@@ -8,6 +8,8 @@ struct LauncherHistory: Codable {
 
     private var picks: [Pick] = []
 
+    var isEmpty: Bool { picks.isEmpty }
+
     mutating func record(_ app: Application, for query: String) {
         picks.append(Pick(query: Self.queryKey(query), path: app.url.path))
         if picks.count > 200 { picks.removeFirst(picks.count - 200) }
@@ -126,7 +128,7 @@ enum LauncherResult {
 
     private static func substringIndex(of query: [Character], in tokens: [Token],
                                        wordStartOnly: Bool = false) -> Int? {
-        guard !query.isEmpty, query.count <= tokens.count else { return nil }
+        guard query.count <= tokens.count else { return nil }
         let limit = tokens.count - query.count
         for start in 0...limit {
             if wordStartOnly, !tokens[start].isWordStart { continue }
@@ -141,13 +143,13 @@ enum LauncherResult {
     }
 
     private static func matchesWordBoundaries(_ query: [Character], in tokens: [Token]) -> Bool {
-        var prev = Array(repeating: false, count: query.count)
-        var seen = Array(repeating: false, count: query.count)
+        var seen = [Bool](repeating: false, count: query.count)
+        var prev = [Bool](repeating: false, count: query.count)
         for token in tokens {
-            var next = Array(repeating: false, count: query.count)
+            var next = [Bool](repeating: false, count: query.count)
             for j in 0..<query.count where token.char == query[j] {
                 if j == 0 {
-                    next[0] = token.isWordStart
+                    if token.isWordStart { next[0] = true }
                 } else if prev[j - 1] || (token.isWordStart && seen[j - 1]) {
                     next[j] = true
                 }
@@ -169,15 +171,57 @@ enum LauncherResult {
     }
 }
 
-final class LauncherSurface: NSView {
-    var color = NSColor.windowBackgroundColor {
-        didSet { needsDisplay = true }
+final class SelectedActionBadge: NSView {
+    private let label = NSTextField(labelWithString: "")
+    var theme: LauncherTheme = .system { didSet { updateStyle() } }
+    var text: String {
+        get { label.stringValue }
+        set { label.stringValue = newValue; invalidateIntrinsicContentSize(); needsDisplay = true }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        label.alignment = .center
+        label.lineBreakMode = .byClipping
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            trailingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 3.5),
+            bottomAnchor.constraint(equalTo: label.bottomAnchor, constant: 3.5)
+        ])
+        updateStyle()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func updateStyle() {
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        label.textColor = isLight ? palette.accent : palette.text
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        color.withAlphaComponent(reduceTransparency ? 1 : 0.78).setFill()
-        dirtyRect.fill()
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let radius = rect.height / 2
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+
+        let fill: NSColor = isLight
+            ? palette.accent.withAlphaComponent(0.16)
+            : NSColor.white.withAlphaComponent(0.11)
+        let border: NSColor = isLight
+            ? palette.accent.withAlphaComponent(0.36)
+            : NSColor.white.withAlphaComponent(0.22)
+        fill.setFill()
+        path.fill()
+        border.setStroke()
+        path.lineWidth = 1
+        path.stroke()
     }
 }
 
@@ -186,21 +230,29 @@ final class LauncherResultCell: NSTableCellView {
 
     private let appIcon = NSImageView()
     private let name = NSTextField(labelWithString: "")
+    private let runningDot = RunningDotView()
+    private let titleRow = NSStackView()
     private let location = NSTextField(labelWithString: "")
+    private let shortcutHint = NSTextField(labelWithString: "")
+    private let actionBadge = SelectedActionBadge()
+    private let trailingContainer = NSView()
     private var isCompact = false
+    private var isRowSelected = false
+    private var currentShortcutText: String?
+
     private lazy var expandedConstraints = [
-        name.bottomAnchor.constraint(equalTo: centerYAnchor, constant: -1),
-        name.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+        titleRow.bottomAnchor.constraint(equalTo: centerYAnchor, constant: -1),
+        titleRow.trailingAnchor.constraint(lessThanOrEqualTo: trailingContainer.leadingAnchor, constant: -12),
         location.topAnchor.constraint(equalTo: centerYAnchor, constant: 1),
-        location.leadingAnchor.constraint(equalTo: name.leadingAnchor),
-        location.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12)
+        location.leadingAnchor.constraint(equalTo: titleRow.leadingAnchor),
+        location.trailingAnchor.constraint(lessThanOrEqualTo: trailingContainer.leadingAnchor, constant: -12)
     ]
     private lazy var compactConstraints = [
-        name.centerYAnchor.constraint(equalTo: centerYAnchor),
-        name.trailingAnchor.constraint(lessThanOrEqualTo: location.leadingAnchor, constant: -9),
+        titleRow.centerYAnchor.constraint(equalTo: centerYAnchor),
+        titleRow.trailingAnchor.constraint(lessThanOrEqualTo: location.leadingAnchor, constant: -10),
         location.firstBaselineAnchor.constraint(equalTo: name.firstBaselineAnchor),
-        location.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-        location.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.45)
+        location.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -42),
+        location.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.34)
     ]
     private lazy var iconWidth = appIcon.widthAnchor.constraint(equalToConstant: 30)
     private lazy var iconHeight = appIcon.heightAnchor.constraint(equalToConstant: 30)
@@ -210,23 +262,61 @@ final class LauncherResultCell: NSTableCellView {
         identifier = Self.reuseIdentifier
         appIcon.imageScaling = .scaleProportionallyUpOrDown
         appIcon.setAccessibilityElement(false)
+
         name.font = .systemFont(ofSize: 14, weight: .semibold)
         name.lineBreakMode = .byTruncatingTail
-        location.font = .systemFont(ofSize: 11, weight: .medium)
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        runningDot.translatesAutoresizingMaskIntoConstraints = false
+        runningDot.isHidden = true
+
+        titleRow.orientation = .horizontal
+        titleRow.alignment = .centerY
+        titleRow.spacing = 6
+        titleRow.addArrangedSubview(name)
+        titleRow.addArrangedSubview(runningDot)
+
+        location.font = .systemFont(ofSize: 11.5, weight: .medium)
         location.textColor = .secondaryLabelColor
         location.lineBreakMode = .byTruncatingMiddle
+        location.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
 
-        location.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
-        for view in [appIcon, name, location] as [NSView] {
+        shortcutHint.font = .monospacedSystemFont(ofSize: 11.5, weight: .medium)
+        shortcutHint.alignment = .right
+        shortcutHint.setContentHuggingPriority(.required, for: .horizontal)
+        shortcutHint.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        actionBadge.isHidden = true
+        actionBadge.setContentHuggingPriority(.required, for: .horizontal)
+        actionBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        for view in [shortcutHint, actionBadge] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            trailingContainer.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            shortcutHint.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
+            shortcutHint.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+            shortcutHint.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
+            actionBadge.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
+            actionBadge.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+            actionBadge.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
+            trailingContainer.topAnchor.constraint(lessThanOrEqualTo: actionBadge.topAnchor),
+            trailingContainer.bottomAnchor.constraint(greaterThanOrEqualTo: actionBadge.bottomAnchor)
+        ])
+
+        for view in [appIcon, titleRow, location, trailingContainer] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
         NSLayoutConstraint.activate([
-            appIcon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            appIcon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             appIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
             iconWidth,
             iconHeight,
-            name.leadingAnchor.constraint(equalTo: appIcon.trailingAnchor, constant: 12)
+            titleRow.leadingAnchor.constraint(equalTo: appIcon.trailingAnchor, constant: 12),
+            trailingContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            trailingContainer.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
         NSLayoutConstraint.activate(expandedConstraints)
     }
@@ -234,33 +324,84 @@ final class LauncherResultCell: NSTableCellView {
     required init?(coder: NSCoder) { nil }
 
     func display(name: String, location: String, icon: NSImage?, tooltip: String?,
-                 appearance: LauncherAppearance) {
+                 isRunning: Bool, actionLabel: String, shortcutNumber: Int?,
+                 isSelected: Bool, appearance: LauncherAppearance) {
         let compact = appearance.layout == .compact
         if compact != isCompact {
             NSLayoutConstraint.deactivate(isCompact ? compactConstraints : expandedConstraints)
             NSLayoutConstraint.activate(compact ? compactConstraints : expandedConstraints)
             self.location.alignment = compact ? .right : .left
+            self.name.font = .systemFont(ofSize: compact ? 13 : 14, weight: .semibold)
+            self.location.font = .systemFont(ofSize: compact ? 11 : 11.5, weight: .medium)
             isCompact = compact
         }
+        let palette = appearance.theme.palette
         iconWidth.constant = appearance.layout.iconSize
         iconHeight.constant = appearance.layout.iconSize
-        self.name.textColor = appearance.theme.colors.text
-        self.location.textColor = appearance.theme.colors.secondary
+        self.name.textColor = palette.text
+        self.location.textColor = palette.subtext
+        runningDot.color = palette.green
+        runningDot.isHidden = !isRunning
         appIcon.image = icon
         self.name.stringValue = name
         self.location.stringValue = location
         toolTip = tooltip
+
+        actionBadge.theme = appearance.theme
+        actionBadge.text = "\(actionLabel) ↵"
+        shortcutHint.textColor = palette.muted.withAlphaComponent(0.82)
+        currentShortcutText = shortcutNumber.map { "⌘\($0)" }
+        shortcutHint.stringValue = currentShortcutText ?? ""
+        setSelectedState(isSelected)
+    }
+
+    func setSelectedState(_ selected: Bool) {
+        isRowSelected = selected
+        actionBadge.isHidden = !selected || isCompact
+        shortcutHint.isHidden = selected || currentShortcutText == nil
     }
 }
 
 final class LauncherResultRow: NSTableRowView {
-    var accent = NSColor.controlAccentColor
+    var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
+
+    override var isSelected: Bool {
+        didSet {
+            guard numberOfColumns > 0, let cell = view(atColumn: 0) as? LauncherResultCell else { return }
+            cell.setSelectedState(isSelected)
+        }
+    }
 
     override func drawSelection(in dirtyRect: NSRect) {
-        let selection = bounds.insetBy(dx: 2, dy: 2)
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        accent.withAlphaComponent(contrast ? 0.42 : 0.22).setFill()
+        let selection = bounds.insetBy(dx: 0.5, dy: 2)
         let radius: CGFloat = bounds.height < 40 ? 9 : 12
-        NSBezierPath(roundedRect: selection, xRadius: radius, yRadius: radius).fill()
+        let path = NSBezierPath(roundedRect: selection, xRadius: radius, yRadius: radius)
+
+        let fillAlpha: CGFloat
+        if contrast {
+            fillAlpha = isLight ? 0.30 : 0.36
+        } else {
+            fillAlpha = isLight ? 0.14 : 0.20
+        }
+        palette.accent.withAlphaComponent(fillAlpha).setFill()
+        path.fill()
+
+        if !isLight {
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            let sheen = NSGradient(starting: NSColor.white.withAlphaComponent(0.08),
+                                   ending: NSColor.white.withAlphaComponent(0.0))
+            sheen?.draw(in: NSRect(x: selection.minX, y: selection.midY,
+                                   width: selection.width, height: selection.height / 2), angle: -90)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        let borderAlpha: CGFloat = contrast ? 0.65 : (isLight ? 0.36 : 0.42)
+        palette.accent.withAlphaComponent(borderAlpha).setStroke()
+        path.lineWidth = 1
+        path.stroke()
     }
 }

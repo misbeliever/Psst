@@ -12,9 +12,14 @@ struct LauncherShortcut: Codable, Equatable {
                                             modifiers: UInt32(controlKey | optionKey), key: "V")
 
     var displayName: String {
-        [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
+        keyParts.joined()
+    }
+
+    var keyParts: [String] {
+        let mods = [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
             .filter { modifiers & UInt32($0.0) != 0 }
-            .map(\.1).joined() + key
+            .map(\.1)
+        return mods + [key]
     }
 
     func conflicts(with other: LauncherShortcut) -> Bool {
@@ -50,25 +55,248 @@ struct LauncherShortcut: Codable, Equatable {
     }
 }
 
+private final class ThemeSwatchButton: NSControl {
+    let themeOption: LauncherTheme
+    var activeTheme: LauncherTheme = .system { didSet { updateCaption(); needsDisplay = true } }
+    var isChosen = false { didSet { updateCaption(); needsDisplay = true } }
+    private var hovered = false { didSet { needsDisplay = true } }
+    private let caption = NSTextField(labelWithString: "")
+
+    init(theme: LauncherTheme) {
+        self.themeOption = theme
+        super.init(frame: .zero)
+        caption.stringValue = theme.title
+        caption.font = .systemFont(ofSize: 10.5, weight: .medium)
+        caption.alignment = .center
+        caption.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(caption)
+        setAccessibilityLabel("\(theme.title) theme")
+        setAccessibilityRole(.radioButton)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 50),
+            heightAnchor.constraint(equalToConstant: 46),
+            caption.centerXAnchor.constraint(equalTo: centerXAnchor),
+            caption.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+        updateCaption()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func updateCaption() {
+        let palette = activeTheme.palette
+        caption.textColor = isChosen ? palette.text : palette.muted
+        caption.font = .systemFont(ofSize: 10.5, weight: isChosen ? .semibold : .medium)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeAlways, .mouseEnteredAndExited],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    override func mouseDown(with event: NSEvent) {
+        if let action { sendAction(action, to: target) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let swatchRect = NSRect(x: 5, y: 18, width: 40, height: 25)
+        let path = NSBezierPath(roundedRect: swatchRect, xRadius: 7, yRadius: 7)
+
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        if themeOption == .system {
+            NSColor(srgbRed: 0.94, green: 0.95, blue: 0.97, alpha: 1).setFill()
+            swatchRect.fill()
+            let darkHalf = NSBezierPath()
+            darkHalf.move(to: NSPoint(x: swatchRect.maxX, y: swatchRect.maxY))
+            darkHalf.line(to: NSPoint(x: swatchRect.maxX, y: swatchRect.minY))
+            darkHalf.line(to: NSPoint(x: swatchRect.minX, y: swatchRect.minY))
+            darkHalf.close()
+            NSColor(srgbRed: 0.13, green: 0.14, blue: 0.18, alpha: 1).setFill()
+            darkHalf.fill()
+        } else {
+            let p = themeOption.palette
+            p.base.setFill()
+            swatchRect.fill()
+            let band = NSRect(x: swatchRect.minX, y: swatchRect.minY,
+                              width: swatchRect.width, height: swatchRect.height * 0.36)
+            p.surface0.withAlphaComponent(0.55).setFill()
+            band.fill()
+            p.accent.setFill()
+            NSBezierPath(ovalIn: NSRect(x: swatchRect.maxX - 9, y: swatchRect.maxY - 9, width: 5, height: 5)).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let activePalette = activeTheme.palette
+        let isLight = activeTheme.resolvedIsLight(for: effectiveAppearance)
+        if isChosen {
+            let outer = NSBezierPath(roundedRect: swatchRect.insetBy(dx: -2, dy: -2), xRadius: 8.5, yRadius: 8.5)
+            activePalette.accent.withAlphaComponent(0.28).setStroke()
+            outer.lineWidth = 3.5
+            outer.stroke()
+
+            let ring = NSBezierPath(roundedRect: swatchRect.insetBy(dx: -0.5, dy: -0.5), xRadius: 7.5, yRadius: 7.5)
+            activePalette.accent.setStroke()
+            ring.lineWidth = 1.8
+            ring.stroke()
+        } else {
+            let border = NSBezierPath(roundedRect: swatchRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6.5, yRadius: 6.5)
+            let strokeColor: NSColor = isLight
+                ? activePalette.border.withAlphaComponent(hovered ? 0.72 : 0.45)
+                : NSColor.white.withAlphaComponent(hovered ? 0.34 : 0.16)
+            strokeColor.setStroke()
+            border.lineWidth = 1
+            border.stroke()
+        }
+    }
+}
+
+private final class VersionPillView: NSView {
+    private let label = NSTextField(labelWithString: "")
+    var theme: LauncherTheme = .system { didSet { updateStyle() } }
+
+    init(_ version: String) {
+        super.init(frame: .zero)
+        label.stringValue = version
+        label.font = .monospacedSystemFont(ofSize: 10.5, weight: .medium)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
+            trailingAnchor.constraint(equalTo: label.trailingAnchor, constant: 7),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            bottomAnchor.constraint(equalTo: label.bottomAnchor, constant: 2)
+        ])
+        updateStyle()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func updateStyle() {
+        label.textColor = theme.palette.muted
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
+        let fill: NSColor = isLight
+            ? theme.palette.surface0.withAlphaComponent(0.6)
+            : NSColor.white.withAlphaComponent(0.08)
+        let stroke: NSColor = isLight
+            ? theme.palette.border.withAlphaComponent(0.4)
+            : NSColor.white.withAlphaComponent(0.14)
+        fill.setFill()
+        path.fill()
+        stroke.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+}
+
+private final class AccentSliderCell: NSSliderCell {
+    var theme: LauncherTheme = .system
+
+    override func drawBar(inside rect: NSRect, flipped: Bool) {
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: controlView?.effectiveAppearance ?? .currentDrawing())
+        let barHeight: CGFloat = 4.5
+        let barRect = NSRect(x: rect.minX, y: rect.midY - barHeight / 2, width: rect.width, height: barHeight)
+        let trackPath = NSBezierPath(roundedRect: barRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
+        let trackColor: NSColor = isLight
+            ? palette.surface1.withAlphaComponent(0.75)
+            : NSColor.white.withAlphaComponent(0.14)
+        trackColor.setFill()
+        trackPath.fill()
+
+        let range = max(maxValue - minValue, 0.0001)
+        let fraction = CGFloat(min(1, max(0, (doubleValue - minValue) / range)))
+        let fillWidth = max(barHeight, barRect.width * fraction)
+        let fillRect = NSRect(x: barRect.minX, y: barRect.minY, width: fillWidth, height: barHeight)
+        let fillPath = NSBezierPath(roundedRect: fillRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
+        palette.accent.setFill()
+        fillPath.fill()
+    }
+
+    override func drawKnob(_ knobRect: NSRect) {
+        let side: CGFloat = 14
+        let circle = NSRect(x: knobRect.midX - side / 2, y: knobRect.midY - side / 2, width: side, height: side)
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+        shadow.shadowBlurRadius = 3
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        NSGraphicsContext.saveGraphicsState()
+        shadow.set()
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: circle).fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor.black.withAlphaComponent(0.12).setStroke()
+        let border = NSBezierPath(ovalIn: circle.insetBy(dx: 0.5, dy: 0.5))
+        border.lineWidth = 0.75
+        border.stroke()
+    }
+}
+
 final class ShortcutSettings: NSObject, NSWindowDelegate {
-    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 400),
-                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
-    private let button = NSButton(title: "Change…", target: nil, action: nil)
-    private let value = NSTextField(labelWithString: "")
-    private let message = NSTextField(wrappingLabelWithString: "")
-    private let themePicker = NSPopUpButton()
-    private let layoutPicker = NSPopUpButton()
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 472, height: 476),
+                                  styleMask: [.titled, .closable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+    private let surface = LauncherSurface()
     private let mascot = MidnightPeek()
+    private let appTitle = NSTextField(labelWithString: "Psst")
+    private let versionPill = VersionPillView(
+        "v" + ((Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.1")
+    )
+    private let appSubtitle = NSTextField(labelWithString: "Quiet, instant app launcher for macOS")
+
+    private let appearanceHeading = NSTextField(labelWithString: "Appearance")
+    private let shortcutsHeading = NSTextField(labelWithString: "Shortcuts")
+    private let clipboardHeading = NSTextField(labelWithString: "Clipboard History")
+
+    private let appearanceCard = GlassCardView()
+    private let shortcutsCard = GlassCardView()
+    private let clipboardCard = GlassCardView()
+    private var cardDividers: [HairlineView] = []
+    private var primaryLabels: [NSTextField] = []
+
+    private let swatchButtons: [ThemeSwatchButton] = LauncherTheme.allCases.map { ThemeSwatchButton(theme: $0) }
+    private let layoutControl = NSSegmentedControl(labels: LauncherLayout.allCases.map(\.title),
+                                                   trackingMode: .selectOne, target: nil, action: nil)
+    private let opacitySliderCell = AccentSliderCell()
+    private let opacitySlider = NSSlider(value: LauncherAppearance.defaultOpacity,
+                                         minValue: LauncherAppearance.minOpacity,
+                                         maxValue: LauncherAppearance.maxOpacity,
+                                         target: nil, action: nil)
+    private let clearGlyph = NSImageView()
+    private let solidGlyph = NSImageView()
+    private let opacityValueLabel = NSTextField(labelWithString: "55%")
+
+    private let shortcutKeysStack = NSStackView()
+    private let recordButton = NSButton(title: "Change…", target: nil, action: nil)
+    private let statusDot = RunningDotView()
+    private let statusMessage = NSTextField(wrappingLabelWithString: "")
+
+    private let clipboardSwitch = NSSwitch()
+    private let clipboardInfo = NSTextField(wrappingLabelWithString: "")
+    private let clearClipboardButton = NSButton(title: "Clear History", target: nil, action: nil)
+
     private let update: (LauncherShortcut) -> Bool
     private let updateAppearance: (LauncherAppearance) -> Void
     private let clipboard: ClipboardHistory
     private let updateClipboard: () -> Bool
-    private let clipboardToggle = NSButton(checkboxWithTitle: "Save clipboard history", target: nil, action: nil)
-    private let clipboardInfo = NSTextField(wrappingLabelWithString: "")
-    private let clearClipboardButton = NSButton(title: "Clear History", target: nil, action: nil)
+
     private var monitor: Any?
     private var shortcut = LauncherShortcut.standard
     private var isRegistered = false
+    private var currentAppearance = LauncherAppearance(defaults: .standard)
 
     init(update: @escaping (LauncherShortcut) -> Bool, updateAppearance: @escaping (LauncherAppearance) -> Void,
          clipboard: ClipboardHistory, updateClipboard: @escaping () -> Bool) {
@@ -77,82 +305,270 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         self.clipboard = clipboard
         self.updateClipboard = updateClipboard
         super.init()
-        window.title = "Psst Settings"
+
+        window.title = "Settings"
+        window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.isMovableByWindowBackground = true
         window.delegate = self
-        window.center()
 
-        let title = NSTextField(labelWithString: "Global shortcut")
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
-        value.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
-        value.setAccessibilityLabel("Current global shortcut")
-        button.target = self
-        button.action = #selector(beginRecording)
-        button.bezelStyle = .rounded
-        button.setAccessibilityLabel("Change global shortcut")
-        let row = NSStackView(views: [title, value, button])
-        row.spacing = 12
-        row.alignment = .centerY
+        let backdrop = NSVisualEffectView()
+        backdrop.material = .popover
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .active
+        window.contentView = backdrop
 
-        message.textColor = .secondaryLabelColor
-        themePicker.addItems(withTitles: LauncherTheme.allCases.map(\.title))
-        layoutPicker.addItems(withTitles: LauncherLayout.allCases.map(\.title))
-        themePicker.setAccessibilityLabel("Theme")
-        layoutPicker.setAccessibilityLabel("Window mode")
-        for picker in [themePicker, layoutPicker] {
-            picker.target = self
-            picker.action = #selector(changeAppearance)
-            picker.widthAnchor.constraint(greaterThanOrEqualToConstant: 134).isActive = true
-        }
-        let appearanceGrid = NSGridView(views: [
-            [NSTextField(labelWithString: "Theme"), themePicker],
-            [NSTextField(labelWithString: "Window mode"), layoutPicker]
+        surface.drawRim = false
+        surface.cornerRadius = 0
+        surface.translatesAutoresizingMaskIntoConstraints = false
+        backdrop.addSubview(surface)
+        NSLayoutConstraint.activate([
+            surface.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
+            surface.topAnchor.constraint(equalTo: backdrop.topAnchor),
+            surface.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor)
         ])
-        appearanceGrid.rowSpacing = 10
-        appearanceGrid.columnSpacing = 16
-        appearanceGrid.column(at: 0).xPlacement = .leading
-        appearanceGrid.column(at: 1).xPlacement = .leading
 
-        let divider = NSBox()
-        divider.boxType = .separator
-        clipboardToggle.target = self
-        clipboardToggle.action = #selector(changeClipboard)
+        // 1. Hero identity header
+        mascot.setAccessibilityElement(false)
+        mascot.translatesAutoresizingMaskIntoConstraints = false
+
+        appTitle.font = .systemFont(ofSize: 19, weight: .bold)
+        appSubtitle.font = .systemFont(ofSize: 12.5, weight: .regular)
+        let titleLine = NSStackView(views: [appTitle, versionPill])
+        titleLine.orientation = .horizontal
+        titleLine.alignment = .centerY
+        titleLine.spacing = 8
+
+        let identityText = NSStackView(views: [titleLine, appSubtitle])
+        identityText.orientation = .vertical
+        identityText.alignment = .leading
+        identityText.spacing = 3
+
+        let heroRow = NSStackView(views: [mascot, identityText])
+        heroRow.orientation = .horizontal
+        heroRow.alignment = .centerY
+        heroRow.spacing = 14
+
+        // 2. Appearance card
+        let themeLabel = makePrimaryLabel("Theme")
+        for swatch in swatchButtons {
+            swatch.target = self
+            swatch.action = #selector(selectThemeSwatch(_:))
+        }
+        let swatchStack = NSStackView(views: swatchButtons)
+        swatchStack.orientation = .horizontal
+        swatchStack.alignment = .centerY
+        swatchStack.spacing = 6
+        let themeRow = makeCardRow(left: themeLabel, right: swatchStack)
+
+        let modeLabel = makePrimaryLabel("Window mode")
+        layoutControl.target = self
+        layoutControl.action = #selector(changeAppearance)
+        layoutControl.controlSize = .regular
+        layoutControl.setAccessibilityLabel("Window mode")
+        let modeRow = makeCardRow(left: modeLabel, right: layoutControl)
+
+        let opacityLabel = makePrimaryLabel("Glass opacity")
+        clearGlyph.image = NSImage(systemSymbolName: "square.dashed", accessibilityDescription: "Clear glass")
+        clearGlyph.symbolConfiguration = .init(pointSize: 12, weight: .medium)
+        solidGlyph.image = NSImage(systemSymbolName: "square.fill", accessibilityDescription: "Solid surface")
+        solidGlyph.symbolConfiguration = .init(pointSize: 12, weight: .medium)
+
+        opacitySlider.cell = opacitySliderCell
+        opacitySlider.minValue = LauncherAppearance.minOpacity
+        opacitySlider.maxValue = LauncherAppearance.maxOpacity
+        opacitySlider.doubleValue = LauncherAppearance.defaultOpacity
+        opacitySlider.isContinuous = true
+        opacitySlider.target = self
+        opacitySlider.action = #selector(changeOpacity)
+        opacitySlider.setAccessibilityLabel("Glass opacity")
+        opacitySlider.widthAnchor.constraint(equalToConstant: 146).isActive = true
+
+        opacityValueLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        opacityValueLabel.alignment = .right
+        opacityValueLabel.widthAnchor.constraint(equalToConstant: 36).isActive = true
+
+        let opacityControls = NSStackView(views: [clearGlyph, opacitySlider, solidGlyph, opacityValueLabel])
+        opacityControls.orientation = .horizontal
+        opacityControls.alignment = .centerY
+        opacityControls.spacing = 8
+        let opacityRow = makeCardRow(left: opacityLabel, right: opacityControls)
+
+        populateCard(appearanceCard, rows: [themeRow, modeRow, opacityRow])
+
+        // 3. Shortcuts card
+        let shortcutLabel = makePrimaryLabel("Global shortcut")
+        statusMessage.font = .systemFont(ofSize: 11.5, weight: .regular)
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+        let statusRow = NSStackView(views: [statusDot, statusMessage])
+        statusRow.orientation = .horizontal
+        statusRow.alignment = .centerY
+        statusRow.spacing = 6
+
+        let shortcutLeft = NSStackView(views: [shortcutLabel, statusRow])
+        shortcutLeft.orientation = .vertical
+        shortcutLeft.alignment = .leading
+        shortcutLeft.spacing = 4
+
+        shortcutKeysStack.orientation = .horizontal
+        shortcutKeysStack.alignment = .centerY
+        shortcutKeysStack.spacing = 4
+
+        recordButton.target = self
+        recordButton.action = #selector(beginRecording)
+        recordButton.bezelStyle = .rounded
+        recordButton.setAccessibilityLabel("Change global shortcut")
+
+        let shortcutRight = NSStackView(views: [shortcutKeysStack, recordButton])
+        shortcutRight.orientation = .horizontal
+        shortcutRight.alignment = .centerY
+        shortcutRight.spacing = 8
+
+        let shortcutRow = makeCardRow(left: shortcutLeft, right: shortcutRight)
+        populateCard(shortcutsCard, rows: [shortcutRow])
+
+        // 4. Clipboard History card
+        let clipboardLabel = makePrimaryLabel("Save clipboard history")
+        clipboardInfo.font = .systemFont(ofSize: 11.5, weight: .regular)
+        let clipboardTextStack = NSStackView(views: [clipboardLabel, clipboardInfo])
+        clipboardTextStack.orientation = .vertical
+        clipboardTextStack.alignment = .leading
+        clipboardTextStack.spacing = 3
+
+        clipboardSwitch.target = self
+        clipboardSwitch.action = #selector(changeClipboard)
+        clipboardSwitch.setAccessibilityLabel("Save clipboard history")
+
+        let clipboardToggleRow = makeCardRow(left: clipboardTextStack, right: clipboardSwitch)
+
         clearClipboardButton.target = self
         clearClipboardButton.action = #selector(clearClipboardHistory)
         clearClipboardButton.bezelStyle = .rounded
-        let clipboardRow = NSStackView(views: [clipboardToggle, clearClipboardButton])
-        clipboardRow.spacing = 12
-        clipboardRow.alignment = .centerY
-        mascot.setAccessibilityElement(false)
-        let stack = NSStackView(views: [mascot, appearanceGrid, divider, row, message, clipboardRow, clipboardInfo])
+        let clearRow = NSView()
+        clearClipboardButton.translatesAutoresizingMaskIntoConstraints = false
+        clearRow.addSubview(clearClipboardButton)
+        NSLayoutConstraint.activate([
+            clearClipboardButton.trailingAnchor.constraint(equalTo: clearRow.trailingAnchor),
+            clearClipboardButton.topAnchor.constraint(equalTo: clearRow.topAnchor),
+            clearClipboardButton.bottomAnchor.constraint(equalTo: clearRow.bottomAnchor)
+        ])
+
+        populateCard(clipboardCard, rows: [clipboardToggleRow, clearRow])
+
+        for heading in [appearanceHeading, shortcutsHeading, clipboardHeading] {
+            heading.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        }
+
+        let sections = NSStackView(views: [
+            heroRow,
+            makeSection(heading: appearanceHeading, card: appearanceCard),
+            makeSection(heading: shortcutsHeading, card: shortcutsCard),
+            makeSection(heading: clipboardHeading, card: clipboardCard)
+        ])
+        sections.orientation = .vertical
+        sections.alignment = .leading
+        sections.spacing = 16
+        sections.setCustomSpacing(18, after: heroRow)
+        sections.translatesAutoresizingMaskIntoConstraints = false
+        surface.addSubview(sections)
+
+        window.acceptsMouseMovedEvents = true
+        surface.addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited],
+            owner: mascot, userInfo: nil
+        ))
+
+        NSLayoutConstraint.activate([
+            mascot.widthAnchor.constraint(equalToConstant: 56),
+            mascot.heightAnchor.constraint(equalToConstant: 56),
+            sections.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 20),
+            sections.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -20),
+            sections.topAnchor.constraint(equalTo: surface.topAnchor, constant: 42),
+            sections.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -20),
+            surface.widthAnchor.constraint(equalToConstant: 472)
+        ])
+        for section in sections.arrangedSubviews.dropFirst() {
+            section.widthAnchor.constraint(equalTo: sections.widthAnchor).isActive = true
+        }
+
+        applyTheme(currentAppearance)
+        window.layoutIfNeeded()
+        window.center()
+    }
+
+    private func makePrimaryLabel(_ text: String) -> NSTextField {
+        let field = NSTextField(labelWithString: text)
+        field.font = .systemFont(ofSize: 13, weight: .medium)
+        primaryLabels.append(field)
+        return field
+    }
+
+    private func makeSection(heading: NSTextField, card: GlassCardView) -> NSStackView {
+        let stack = NSStackView(views: [heading, card])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let content = window.contentView!
-        content.addSubview(stack)
-        window.acceptsMouseMovedEvents = true
-        content.addTrackingArea(NSTrackingArea(rect: .zero,
-                                               options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited],
-                                               owner: mascot, userInfo: nil))
+        stack.spacing = 7
+        card.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        return stack
+    }
+
+    private func makeCardRow(left: NSView, right: NSView) -> NSView {
+        let row = NSView()
+        left.translatesAutoresizingMaskIntoConstraints = false
+        right.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(left)
+        row.addSubview(right)
         NSLayoutConstraint.activate([
-            mascot.widthAnchor.constraint(equalToConstant: 60),
-            mascot.heightAnchor.constraint(equalToConstant: 60),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 25),
-            divider.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            message.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            clipboardInfo.widthAnchor.constraint(equalTo: stack.widthAnchor)
+            left.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            left.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            left.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor),
+            left.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor),
+            right.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            right.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            right.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor),
+            right.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor),
+            left.trailingAnchor.constraint(lessThanOrEqualTo: right.leadingAnchor, constant: -12)
+        ])
+        return row
+    }
+
+    private func populateCard(_ card: GlassCardView, rows: [NSView]) {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        for (index, row) in rows.enumerated() {
+            if index > 0 {
+                let divider = HairlineView()
+                cardDividers.append(divider)
+                stack.addArrangedSubview(divider)
+                divider.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            }
+            stack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12)
         ])
     }
 
     func show(shortcut: LauncherShortcut, isRegistered: Bool, appearance: LauncherAppearance,
               clipboardShortcutRegistered: Bool) {
-        themePicker.selectItem(at: LauncherTheme.allCases.firstIndex(of: appearance.theme) ?? 0)
-        layoutPicker.selectItem(at: LauncherLayout.allCases.firstIndex(of: appearance.layout) ?? 0)
-        applyTheme(appearance.theme)
+        currentAppearance = appearance
+        layoutControl.selectedSegment = LauncherLayout.allCases.firstIndex(of: appearance.layout) ?? 0
+        opacitySlider.doubleValue = appearance.opacity
+        opacityValueLabel.stringValue = "\(Int((appearance.opacity * 100).rounded()))%"
+        applyTheme(appearance)
         self.shortcut = shortcut
         self.isRegistered = isRegistered
         showCurrentShortcut()
@@ -163,8 +579,30 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         window.orderFrontRegardless()
     }
 
+    @objc private func selectThemeSwatch(_ sender: ThemeSwatchButton) {
+        currentAppearance.theme = sender.themeOption
+        applyTheme(currentAppearance)
+        updateAppearance(currentAppearance)
+    }
+
+    @objc private func changeAppearance() {
+        let layouts = LauncherLayout.allCases
+        guard layouts.indices.contains(layoutControl.selectedSegment) else { return }
+        currentAppearance.layout = layouts[layoutControl.selectedSegment]
+        applyTheme(currentAppearance)
+        updateAppearance(currentAppearance)
+    }
+
+    @objc private func changeOpacity() {
+        let rounded = (opacitySlider.doubleValue * 100).rounded() / 100
+        currentAppearance.opacity = LauncherAppearance.clampOpacity(rounded)
+        opacityValueLabel.stringValue = "\(Int((currentAppearance.opacity * 100).rounded()))%"
+        surface.opacity = currentAppearance.settingsOpacity
+        updateAppearance(currentAppearance)
+    }
+
     @objc private func changeClipboard() {
-        clipboard.setEnabled(clipboardToggle.state == .on)
+        clipboard.setEnabled(clipboardSwitch.state == .on)
         showClipboardSettings(shortcutRegistered: updateClipboard())
     }
 
@@ -180,41 +618,78 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     }
 
     private func showClipboardSettings(shortcutRegistered: Bool) {
-        clipboardToggle.state = clipboard.isEnabled ? .on : .off
+        clipboardSwitch.state = clipboard.isEnabled ? .on : .off
         clearClipboardButton.isEnabled = !clipboard.entries.isEmpty
-        let storage = "Keeps up to 50 distinct plain-text clips on this Mac."
         if clipboard.isEnabled {
             let shortcut = LauncherShortcut.clipboard.displayName
-            let access = shortcutRegistered ? "\(shortcut) opens history." : "\(shortcut) is unavailable. Search for Clipboard History in Psst."
-            clipboardInfo.stringValue = "\(storage) \(access)"
+            clipboardInfo.stringValue = shortcutRegistered
+                ? "Up to 50 plain-text clips · \(shortcut) to open"
+                : "Up to 50 plain-text clips · Search Clipboard History"
         } else {
-            clipboardInfo.stringValue = storage
+            clipboardInfo.stringValue = "Up to 50 plain-text clips on this Mac."
         }
     }
 
-    @objc private func changeAppearance() {
-        let themes = LauncherTheme.allCases
-        let layouts = LauncherLayout.allCases
-        guard themes.indices.contains(themePicker.indexOfSelectedItem),
-              layouts.indices.contains(layoutPicker.indexOfSelectedItem) else { return }
-        let appearance = LauncherAppearance(theme: themes[themePicker.indexOfSelectedItem],
-                                            layout: layouts[layoutPicker.indexOfSelectedItem])
-        applyTheme(appearance.theme)
-        updateAppearance(appearance)
+    private func applyTheme(_ appearance: LauncherAppearance) {
+        let theme = appearance.theme
+        let palette = theme.palette
+        window.appearance = theme.appearance
+        surface.theme = theme
+        surface.opacity = appearance.settingsOpacity
+        mascot.theme = theme
+        versionPill.theme = theme
+
+        appTitle.textColor = palette.text
+        appSubtitle.textColor = palette.subtext
+        for heading in [appearanceHeading, shortcutsHeading, clipboardHeading] {
+            heading.textColor = palette.subtext
+        }
+        for label in primaryLabels {
+            label.textColor = palette.text
+        }
+        for card in [appearanceCard, shortcutsCard, clipboardCard] {
+            card.theme = theme
+        }
+        for divider in cardDividers {
+            divider.theme = theme
+        }
+        for swatch in swatchButtons {
+            swatch.activeTheme = theme
+            swatch.isChosen = swatch.themeOption == theme
+        }
+        clearGlyph.contentTintColor = palette.muted
+        solidGlyph.contentTintColor = palette.subtext
+        opacitySliderCell.theme = theme
+        opacitySlider.needsDisplay = true
+        opacityValueLabel.textColor = palette.subtext
+        statusMessage.textColor = palette.subtext
+        clipboardInfo.textColor = palette.subtext
+        statusDot.color = isRegistered ? palette.green : .systemOrange
+        rebuildShortcutKeycaps()
     }
 
-    private func applyTheme(_ theme: LauncherTheme) {
-        window.appearance = theme.appearance
-        window.backgroundColor = theme.colors.base
-        mascot.theme = theme
-        message.textColor = theme.colors.secondary
-        clipboardInfo.textColor = theme.colors.secondary
+    private func rebuildShortcutKeycaps() {
+        for view in shortcutKeysStack.arrangedSubviews {
+            shortcutKeysStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        for part in shortcut.keyParts {
+            let chip = KeycapView(part, fontSize: 11.5)
+            chip.horizontalPadding = part.count > 1 ? 8 : 6.5
+            chip.verticalPadding = 3.5
+            chip.theme = currentAppearance.theme
+            shortcutKeysStack.addArrangedSubview(chip)
+        }
     }
 
     @objc private func beginRecording() {
-        guard monitor == nil else { return }
-        button.title = "Recording…"
-        message.stringValue = "Press a key with Control, Option, or Command. Press Escape to cancel."
+        if monitor != nil {
+            stopRecording()
+            return
+        }
+        recordButton.title = "Cancel"
+        statusDot.color = currentAppearance.theme.palette.accent
+        statusMessage.stringValue = "Press a key with ⌃, ⌥, or ⌘. Esc to cancel."
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.window else { return event }
             if event.isARepeat { return nil }
@@ -222,17 +697,20 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
                 self.stopRecording()
             } else if let candidate = LauncherShortcut(event: event) {
                 if self.clipboard.isEnabled, candidate.conflicts(with: .clipboard) {
-                    self.message.stringValue = "That shortcut is used by Clipboard History. Try another, or press Escape to cancel."
+                    self.statusDot.color = .systemOrange
+                    self.statusMessage.stringValue = "Used by Clipboard History. Try another."
                 } else if self.update(candidate) {
                     self.shortcut = candidate
                     self.isRegistered = true
                     self.stopRecording()
                     self.showClipboardSettings(shortcutRegistered: self.updateClipboard())
                 } else {
-                    self.message.stringValue = "That shortcut is unavailable. Try another, or press Escape to cancel."
+                    self.statusDot.color = .systemOrange
+                    self.statusMessage.stringValue = "That shortcut is unavailable. Try another."
                 }
             } else {
-                self.message.stringValue = "Include Control, Option, or Command and try again."
+                self.statusDot.color = .systemOrange
+                self.statusMessage.stringValue = "Include Control, Option, or Command."
             }
             return nil
         }
@@ -242,15 +720,16 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         guard let monitor else { return }
         NSEvent.removeMonitor(monitor)
         self.monitor = nil
-        button.title = "Change…"
+        recordButton.title = "Change…"
         showCurrentShortcut()
     }
 
     private func showCurrentShortcut() {
-        value.stringValue = shortcut.displayName
-        message.stringValue = isRegistered
-            ? "Use this shortcut from any app to open Psst."
-            : "This shortcut is unavailable. Choose a different combination."
+        rebuildShortcutKeycaps()
+        statusDot.color = isRegistered ? currentAppearance.theme.palette.green : .systemOrange
+        statusMessage.stringValue = isRegistered
+            ? "Active across all apps"
+            : "Shortcut unavailable. Choose another."
     }
 
     func windowDidResignKey(_ notification: Notification) {

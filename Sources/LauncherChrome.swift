@@ -1,0 +1,360 @@
+import AppKit
+
+final class LauncherSurface: NSView {
+    var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
+    var opacity: Double = LauncherAppearance.defaultOpacity { didSet { needsDisplay = true } }
+    var cornerRadius: CGFloat = 20 { didSet { needsDisplay = true } }
+    var drawRim = true { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let alpha = CGFloat(reduceTransparency ? 1.0 : opacity)
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+
+        let shape = NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius)
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+
+        palette.base.withAlphaComponent(alpha).setFill()
+        bounds.fill()
+
+        // Delicate top-down Liquid Glass sheen — stronger when glass is clearer.
+        if !reduceTransparency {
+            let sheenAlpha: CGFloat = isLight
+                ? max(0.08, (1.0 - alpha) * 0.28)
+                : max(0.03, (1.0 - alpha) * 0.14)
+            let sheen = NSGradient(starting: NSColor.white.withAlphaComponent(sheenAlpha),
+                                   ending: NSColor.white.withAlphaComponent(0))
+            let topBand = NSRect(x: 0, y: bounds.height * 0.58, width: bounds.width, height: bounds.height * 0.42)
+            sheen?.draw(in: topBand, angle: -90)
+        }
+
+        NSGraphicsContext.restoreGraphicsState()
+
+        guard drawRim else { return }
+        let rimRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let rim = NSBezierPath(roundedRect: rimRect, xRadius: max(0, cornerRadius - 0.5),
+                               yRadius: max(0, cornerRadius - 0.5))
+        rim.lineWidth = contrast ? 1.5 : 1.0
+        let rimColor: NSColor
+        if isLight {
+            rimColor = palette.border.withAlphaComponent(contrast ? 0.65 : 0.34)
+        } else {
+            let boost: CGFloat = max(0.11, (1.0 - alpha) * 0.26)
+            rimColor = NSColor.white.withAlphaComponent(contrast ? 0.34 : boost)
+        }
+        rimColor.setStroke()
+        rim.stroke()
+    }
+}
+
+final class HairlineView: NSView {
+    var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 1) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let color = isLight
+            ? theme.palette.border.withAlphaComponent(0.32)
+            : NSColor.white.withAlphaComponent(0.09)
+        color.setFill()
+        bounds.fill()
+    }
+}
+
+final class FooterWashView: NSView {
+    var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
+    var opacity: Double = LauncherAppearance.defaultOpacity { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let alpha: CGFloat = isLight
+            ? max(0.14, CGFloat(opacity) * 0.42)
+            : max(0.10, CGFloat(opacity) * 0.30)
+        theme.palette.mantle.withAlphaComponent(alpha).setFill()
+        bounds.fill()
+    }
+}
+
+final class GlassCardView: NSView {
+    var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
+    var cornerRadius: CGFloat = 12 { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
+
+        let fill: NSColor = if theme == .system {
+            (isLight ? NSColor.white : NSColor.white).withAlphaComponent(isLight ? 0.52 : 0.06)
+        } else if isLight {
+            palette.mantle.withAlphaComponent(0.74)
+        } else {
+            palette.surface0.withAlphaComponent(0.50)
+        }
+        fill.setFill()
+        path.fill()
+
+        let stroke: NSColor = isLight
+            ? palette.border.withAlphaComponent(0.36)
+            : NSColor.white.withAlphaComponent(0.10)
+        stroke.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+}
+
+final class KeycapView: NSView {
+    private let label = NSTextField(labelWithString: "")
+    var theme: LauncherTheme = .system { didSet { updateStyle() } }
+    var isAccent = false { didSet { updateStyle() } }
+    var text: String {
+        get { label.stringValue }
+        set { label.stringValue = newValue; invalidateIntrinsicContentSize(); needsDisplay = true }
+    }
+    var fontSize: CGFloat = 11 {
+        didSet { label.font = .monospacedSystemFont(ofSize: fontSize, weight: .medium); invalidateIntrinsicContentSize() }
+    }
+    var horizontalPadding: CGFloat = 6 { didSet { updateInsets() } }
+    var verticalPadding: CGFloat = 2.5 { didSet { updateInsets() } }
+
+    private var leadingConstraint: NSLayoutConstraint!
+    private var trailingConstraint: NSLayoutConstraint!
+    private var topConstraint: NSLayoutConstraint!
+    private var bottomConstraint: NSLayoutConstraint!
+
+    init(_ text: String, fontSize: CGFloat = 11) {
+        self.fontSize = fontSize
+        super.init(frame: .zero)
+        label.stringValue = text
+        label.font = .monospacedSystemFont(ofSize: fontSize, weight: .medium)
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        leadingConstraint = label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: horizontalPadding)
+        trailingConstraint = trailingAnchor.constraint(equalTo: label.trailingAnchor, constant: horizontalPadding)
+        topConstraint = label.topAnchor.constraint(equalTo: topAnchor, constant: verticalPadding)
+        bottomConstraint = bottomAnchor.constraint(equalTo: label.bottomAnchor, constant: verticalPadding)
+        NSLayoutConstraint.activate([leadingConstraint, trailingConstraint, topConstraint, bottomConstraint])
+        updateStyle()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func updateInsets() {
+        leadingConstraint.constant = horizontalPadding
+        trailingConstraint.constant = horizontalPadding
+        topConstraint.constant = verticalPadding
+        bottomConstraint.constant = verticalPadding
+        invalidateIntrinsicContentSize()
+    }
+
+    private func updateStyle() {
+        let palette = theme.palette
+        label.textColor = isAccent ? palette.accent : palette.subtext
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+
+        let fill: NSColor
+        let border: NSColor
+        if isAccent {
+            fill = palette.accent.withAlphaComponent(isLight ? 0.14 : 0.18)
+            border = palette.accent.withAlphaComponent(isLight ? 0.38 : 0.42)
+        } else if isLight {
+            fill = palette.surface0.withAlphaComponent(0.55)
+            border = palette.border.withAlphaComponent(0.45)
+        } else {
+            fill = NSColor.white.withAlphaComponent(0.07)
+            border = NSColor.white.withAlphaComponent(0.14)
+        }
+        fill.setFill()
+        path.fill()
+        border.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+}
+
+final class ActionPillButton: NSControl {
+    private let stack = NSStackView()
+    private let iconView = NSImageView()
+    private let textLabel = NSTextField(labelWithString: "")
+    private var hovered = false { didSet { needsDisplay = true } }
+    private var pressed = false { didSet { needsDisplay = true } }
+
+    var theme: LauncherTheme = .system { didSet { updateStyle() } }
+    var isActive = false { didSet { updateStyle() } }
+    var cornerRadius: CGFloat = 11 { didSet { needsDisplay = true } }
+
+    init(title: String, symbolName: String? = nil, fontSize: CGFloat = 11.5) {
+        super.init(frame: .zero)
+        textLabel.stringValue = title
+        textLabel.font = .systemFont(ofSize: fontSize, weight: .medium)
+        textLabel.lineBreakMode = .byClipping
+
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 5
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        if let symbolName {
+            iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+            iconView.symbolConfiguration = .init(pointSize: fontSize - 0.5, weight: .medium)
+            stack.addArrangedSubview(iconView)
+        }
+        stack.addArrangedSubview(textLabel)
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
+            trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: 9),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: 4)
+        ])
+        updateStyle()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    var labelText: String {
+        get { textLabel.stringValue }
+        set { textLabel.stringValue = newValue; invalidateIntrinsicContentSize(); needsDisplay = true }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeAlways, .mouseEnteredAndExited],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; pressed = false }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        pressed = true
+        if let action { sendAction(action, to: target) }
+        pressed = false
+    }
+
+    private func updateStyle() {
+        let palette = theme.palette
+        let fg = isActive ? palette.accent : palette.subtext
+        textLabel.textColor = fg
+        iconView.contentTintColor = fg
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
+
+        let fill: NSColor
+        let border: NSColor
+        if isActive {
+            fill = palette.accent.withAlphaComponent(isLight ? 0.16 : 0.22)
+            border = palette.accent.withAlphaComponent(0.45)
+        } else if isLight {
+            let alpha: CGFloat = pressed ? 0.72 : (hovered ? 0.62 : 0.45)
+            fill = palette.surface0.withAlphaComponent(alpha)
+            border = palette.border.withAlphaComponent(hovered ? 0.55 : 0.38)
+        } else {
+            let alpha: CGFloat = pressed ? 0.16 : (hovered ? 0.12 : 0.07)
+            fill = NSColor.white.withAlphaComponent(alpha)
+            border = NSColor.white.withAlphaComponent(hovered ? 0.24 : 0.15)
+        }
+        fill.setFill()
+        path.fill()
+        border.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+}
+
+final class RunningDotView: NSView {
+    var color: NSColor = .systemGreen { didSet { needsDisplay = true } }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 7, height: 7) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        NSBezierPath(ovalIn: bounds).fill()
+    }
+}
+
+final class FooterActionButton: NSControl {
+    private let actionLabel = NSTextField(labelWithString: "Open")
+    private let returnKey = KeycapView("↵")
+    private var hovered = false { didSet { updateAlpha() } }
+
+    var theme: LauncherTheme = .system { didSet { updateStyle() } }
+    var titleText: String {
+        get { actionLabel.stringValue }
+        set { actionLabel.stringValue = newValue; setAccessibilityLabel(newValue) }
+    }
+    var isCompact = false { didSet { updateStyle() } }
+
+    override var isEnabled: Bool {
+        didSet { updateAlpha() }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        returnKey.isAccent = true
+        let stack = NSStackView(views: [actionLabel, returnKey])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+        setAccessibilityRole(.button)
+        updateStyle()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeAlways, .mouseEnteredAndExited],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        if let action { sendAction(action, to: target) }
+    }
+
+    private func updateAlpha() {
+        alphaValue = isEnabled ? (hovered ? 0.82 : 1.0) : 0.42
+    }
+
+    private func updateStyle() {
+        actionLabel.font = .systemFont(ofSize: isCompact ? 11.5 : 12, weight: .semibold)
+        actionLabel.textColor = theme.palette.accent
+        returnKey.theme = theme
+        returnKey.fontSize = isCompact ? 10 : 10.5
+        updateAlpha()
+    }
+}

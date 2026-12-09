@@ -91,6 +91,7 @@ if CommandLine.arguments.contains("--clipboard-self-check") {
     let utility = Application(name: "Terminal", url: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
     precondition(utility.location == "macOS · Utilities")
     precondition(LauncherShortcut.standard.displayName == "⌃⌥Space")
+    precondition(LauncherShortcut.standard.keyParts == ["⌃", "⌥", "Space"])
     precondition(LauncherShortcut.clipboard.conflicts(with: LauncherShortcut(keyCode: LauncherShortcut.clipboard.keyCode,
                                                                             modifiers: LauncherShortcut.clipboard.modifiers,
                                                                             key: "v")))
@@ -98,12 +99,23 @@ if CommandLine.arguments.contains("--clipboard-self-check") {
     let shortcutData = try JSONEncoder().encode(LauncherShortcut.standard)
     let restored = try JSONDecoder().decode(LauncherShortcut.self, from: shortcutData)
     precondition(restored == .standard)
-    precondition(LauncherLayout.expanded.height(resultCount: 6) == 406)
-    precondition(LauncherLayout.compact.height(resultCount: 6) == 281)
-    precondition(LauncherLayout.compact.height(resultCount: 0) == 121)
+    precondition(LauncherLayout.expanded.height(resultCount: 6) == 420)
+    precondition(LauncherLayout.compact.height(resultCount: 6) == 294)
+    precondition(LauncherLayout.compact.height(resultCount: 0) == 124)
     precondition(LauncherTheme.allCases.map(\.title) == ["System", "Latte", "Frappé", "Macchiato", "Mocha"])
+    precondition(LauncherAppearance.clampOpacity(0.05) == LauncherAppearance.minOpacity)
+    precondition(LauncherAppearance.clampOpacity(1.5) == LauncherAppearance.maxOpacity)
+    let customSuite = "psst.appearance.test.\(UUID().uuidString)"
+    let customDefaults = UserDefaults(suiteName: customSuite)!
+    defer { customDefaults.removePersistentDomain(forName: customSuite) }
+    let savedAppearance = LauncherAppearance(theme: .mocha, layout: .compact, opacity: 0.40)
+    savedAppearance.save(to: customDefaults)
+    precondition(LauncherAppearance(defaults: customDefaults) == savedAppearance)
+    precondition(savedAppearance.settingsOpacity > savedAppearance.opacity)
     precondition(MidnightPeek.eyeOffset(toward: .zero) == .zero)
     precondition(MidnightPeek.eyeOffset(toward: NSPoint(x: -100, y: 0)) == NSPoint(x: -23, y: 0))
+    let menuBarIcon = MidnightPeek.menuBarImage()
+    precondition(menuBarIcon.isTemplate && menuBarIcon.size.height == 18)
     let distantCat = MidnightPeek.pose(at: 1.2)
     let duckingCat = MidnightPeek.pose(at: 0.7)
     let reachingCat = MidnightPeek.pose(at: 0.1)

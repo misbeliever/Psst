@@ -47,22 +47,69 @@ final class MidnightPeek: NSView {
         return NSPoint(x: pointer.x * scale, y: pointer.y * scale)
     }
 
+    /// Template menu-bar icon matching the Midnight Peek app icon silhouette.
+    static func menuBarImage() -> NSImage {
+        let image = NSImage(size: NSSize(width: 19, height: 18), flipped: true) { rect in
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+
+            let scale = min(rect.width, rect.height) / 1_000
+            let dx = (rect.width - 1_000 * scale) / 2
+            (AffineTransform(translationByX: dx, byY: 0) as NSAffineTransform).concat()
+            (AffineTransform(scaleByX: scale, byY: scale) as NSAffineTransform).concat()
+
+            let cat = NSBezierPath()
+            cat.windingRule = .evenOdd
+            cat.move(to: NSPoint(x: 92, y: 730))
+            cat.curve(to: NSPoint(x: 158, y: 586), controlPoint1: NSPoint(x: 108, y: 668),
+                      controlPoint2: NSPoint(x: 132, y: 622))
+            cat.curve(to: NSPoint(x: 244, y: 215), controlPoint1: NSPoint(x: 146, y: 424),
+                      controlPoint2: NSPoint(x: 182, y: 205))
+            cat.curve(to: NSPoint(x: 400, y: 382), controlPoint1: NSPoint(x: 286, y: 209),
+                      controlPoint2: NSPoint(x: 360, y: 312))
+            cat.curve(to: NSPoint(x: 600, y: 382), controlPoint1: NSPoint(x: 458, y: 348),
+                      controlPoint2: NSPoint(x: 542, y: 348))
+            cat.curve(to: NSPoint(x: 756, y: 215), controlPoint1: NSPoint(x: 640, y: 312),
+                      controlPoint2: NSPoint(x: 714, y: 209))
+            cat.curve(to: NSPoint(x: 842, y: 586), controlPoint1: NSPoint(x: 818, y: 205),
+                      controlPoint2: NSPoint(x: 854, y: 424))
+            cat.curve(to: NSPoint(x: 908, y: 730), controlPoint1: NSPoint(x: 868, y: 622),
+                      controlPoint2: NSPoint(x: 892, y: 668))
+            cat.close()
+
+            for x: CGFloat in [365, 635] {
+                cat.appendOval(in: NSRect(x: x - 72, y: 522, width: 144, height: 144))
+            }
+            NSColor.black.setFill()
+            cat.fill()
+
+            let ledge = NSBezierPath(roundedRect: NSRect(x: 45, y: 788, width: 910, height: 76),
+                                     xRadius: 38, yRadius: 38)
+            ledge.fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Psst"
+        return image
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         let transform = AffineTransform(scaleByX: bounds.width / 1_000, byY: bounds.height / 1_000)
         (transform as NSAffineTransform).concat()
 
-        let colors = theme.colors
-        let glass = colors.glass ?? colors.base
-        let highlight = glass.blended(withFraction: 0.32, of: colors.accent) ?? glass
-        let ink = theme == .latte ? colors.text : colors.base
-        let face = theme == .latte ? colors.base : colors.text
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let skyBase = isLight ? palette.surface0 : palette.mantle
+        let highlight = skyBase.blended(withFraction: isLight ? 0.24 : 0.34, of: palette.accent) ?? skyBase
+        let ink = isLight ? palette.text : palette.mantle
+        let face = isLight ? palette.base : palette.text
         let tile = NSBezierPath(roundedRect: NSRect(x: 28, y: 28, width: 944, height: 944),
                                 xRadius: 273, yRadius: 273)
         tile.addClip()
-        NSGradient(starting: highlight, ending: glass)?
-            .draw(from: NSPoint(x: 0, y: 28), to: NSPoint(x: 0, y: 360), options: [.drawsAfterEndingLocation])
+        NSGradient(starting: highlight, ending: skyBase)?
+            .draw(from: NSPoint(x: 0, y: 28), to: NSPoint(x: 0, y: 420), options: [.drawsAfterEndingLocation])
 
         NSGraphicsContext.saveGraphicsState()
         (AffineTransform(translationByX: 0, byY: 235 * duck) as NSAffineTransform).concat()
@@ -113,11 +160,85 @@ final class MidnightPeek: NSView {
         }
 
         let ledge = NSRect(x: 28, y: 718, width: 944, height: 254)
-        NSGradient(starting: highlight, ending: colors.base)?.draw(in: ledge, angle: 90)
-        colors.accent.setFill()
+        NSGradient(starting: highlight, ending: palette.base)?.draw(in: ledge, angle: 90)
+        palette.accent.setFill()
         NSBezierPath(rect: NSRect(x: 28, y: 718, width: 944, height: 11)).fill()
-        colors.accent.setStroke()
+        palette.accent.setStroke()
         tile.lineWidth = 24
         tile.stroke()
+    }
+}
+
+final class MidnightPeekMark: NSControl {
+    var theme: LauncherTheme = .system {
+        didSet { needsDisplay = true }
+    }
+
+    private var hovered = false {
+        didSet { needsDisplay = true }
+    }
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        toolTip = "Open Psst Settings (⌘,)"
+        setAccessibilityLabel("Open Psst Settings")
+        setAccessibilityRole(.button)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeAlways, .mouseEnteredAndExited],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    override func mouseDown(with event: NSEvent) {
+        if let action { sendAction(action, to: target) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+
+        let side = min(bounds.width, bounds.height)
+        let dx = (bounds.width - side) / 2
+        let dy = (bounds.height - side) / 2
+        (AffineTransform(translationByX: dx, byY: dy) as NSAffineTransform).concat()
+        (AffineTransform(scaleByX: side / 1_000, byY: side / 1_000) as NSAffineTransform).concat()
+
+        let palette = theme.palette
+        let fill = (hovered ? palette.text : palette.subtext).withAlphaComponent(hovered ? 0.92 : 0.72)
+        let cat = NSBezierPath()
+        cat.move(to: NSPoint(x: 90, y: 790))
+        cat.curve(to: NSPoint(x: 155, y: 650), controlPoint1: NSPoint(x: 105, y: 730),
+                  controlPoint2: NSPoint(x: 130, y: 685))
+        cat.curve(to: NSPoint(x: 235, y: 315), controlPoint1: NSPoint(x: 145, y: 500),
+                  controlPoint2: NSPoint(x: 175, y: 305))
+        cat.curve(to: NSPoint(x: 395, y: 470), controlPoint1: NSPoint(x: 275, y: 310),
+                  controlPoint2: NSPoint(x: 355, y: 400))
+        cat.curve(to: NSPoint(x: 605, y: 470), controlPoint1: NSPoint(x: 455, y: 440),
+                  controlPoint2: NSPoint(x: 545, y: 440))
+        cat.curve(to: NSPoint(x: 765, y: 315), controlPoint1: NSPoint(x: 645, y: 400),
+                  controlPoint2: NSPoint(x: 725, y: 310))
+        cat.curve(to: NSPoint(x: 845, y: 650), controlPoint1: NSPoint(x: 825, y: 305),
+                  controlPoint2: NSPoint(x: 855, y: 500))
+        cat.curve(to: NSPoint(x: 910, y: 790), controlPoint1: NSPoint(x: 870, y: 685),
+                  controlPoint2: NSPoint(x: 895, y: 735))
+        cat.close()
+        fill.setFill()
+        cat.fill()
+
+        let eyeColor = theme.resolvedIsLight(for: effectiveAppearance) ? palette.base : palette.mantle
+        eyeColor.setFill()
+        for x: CGFloat in [365, 635] {
+            NSBezierPath(ovalIn: NSRect(x: x - 62, y: 615, width: 124, height: 124)).fill()
+        }
     }
 }
