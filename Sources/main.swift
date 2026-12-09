@@ -270,7 +270,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         backdrop.blendingMode = .behindWindow
         backdrop.state = .active
         backdrop.wantsLayer = true
-        backdrop.layer?.cornerRadius = 26
         backdrop.layer?.cornerCurve = .continuous
         backdrop.layer?.masksToBounds = true
         panel.contentView = backdrop
@@ -415,7 +414,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         surface.color = colors.base
         glass.tintColor = colors.glass
         let compact = layout == .compact
-        glass.cornerRadius = compact ? 11 : 18
+        let cornerRadius: CGFloat = compact ? 11 : 18
+        panel.contentView?.layer?.cornerRadius = cornerRadius
+        glass.cornerRadius = cornerRadius
         headerHeight.constant = layout.searchHeight
         searchLeading.constant = compact ? 9 : 16
         searchTrailing.constant = compact ? 4 : 12
@@ -792,6 +793,14 @@ if CommandLine.arguments.contains("--clipboard-self-check") {
     precondition(LauncherLayout.compact.height(resultCount: 6) == 281)
     precondition(LauncherLayout.compact.height(resultCount: 0) == 121)
     precondition(LauncherTheme.allCases.map(\.title) == ["System", "Latte", "Frappé", "Macchiato", "Mocha"])
+    precondition(MidnightPeek.eyeOffset(toward: .zero) == .zero)
+    precondition(MidnightPeek.eyeOffset(toward: NSPoint(x: -100, y: 0)) == NSPoint(x: -23, y: 0))
+    let distantCat = MidnightPeek.pose(at: 1.2)
+    let duckingCat = MidnightPeek.pose(at: 0.7)
+    let reachingCat = MidnightPeek.pose(at: 0.1)
+    precondition(distantCat.duck == 0 && distantCat.reach == 0)
+    precondition(duckingCat.duck > 0 && duckingCat.reach == 0)
+    precondition(reachingCat.duck == 1 && reachingCat.reach == 1)
     let display = NSRect(x: -1_000, y: 50, width: 1_000, height: 800)
     let savedCorner = NSPoint(x: -700, y: 720)
     for layout in LauncherLayout.allCases {

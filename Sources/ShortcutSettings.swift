@@ -47,13 +47,14 @@ struct LauncherShortcut: Codable, Equatable {
 }
 
 final class ShortcutSettings: NSObject, NSWindowDelegate {
-    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 328),
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 400),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
     private let button = NSButton(title: "Change…", target: nil, action: nil)
     private let value = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let themePicker = NSPopUpButton()
     private let layoutPicker = NSPopUpButton()
+    private let mascot = MidnightPeek()
     private let update: (LauncherShortcut) -> Bool
     private let updateAppearance: (LauncherAppearance) -> Void
     private let clipboard: ClipboardHistory
@@ -119,14 +120,21 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         let clipboardRow = NSStackView(views: [clipboardToggle, clearClipboardButton])
         clipboardRow.spacing = 12
         clipboardRow.alignment = .centerY
-        let stack = NSStackView(views: [appearanceGrid, divider, row, message, clipboardRow, clipboardInfo])
+        mascot.setAccessibilityElement(false)
+        let stack = NSStackView(views: [mascot, appearanceGrid, divider, row, message, clipboardRow, clipboardInfo])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         let content = window.contentView!
         content.addSubview(stack)
+        window.acceptsMouseMovedEvents = true
+        content.addTrackingArea(NSTrackingArea(rect: .zero,
+                                               options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited],
+                                               owner: mascot, userInfo: nil))
         NSLayoutConstraint.activate([
+            mascot.widthAnchor.constraint(equalToConstant: 60),
+            mascot.heightAnchor.constraint(equalToConstant: 60),
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 25),
@@ -186,6 +194,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private func applyTheme(_ theme: LauncherTheme) {
         window.appearance = theme.appearance
         window.backgroundColor = theme.colors.base
+        mascot.theme = theme
         message.textColor = theme.colors.secondary
         clipboardInfo.textColor = theme.colors.secondary
     }
@@ -229,6 +238,9 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
             : "This shortcut is unavailable. Choose a different combination."
     }
 
-    func windowDidResignKey(_ notification: Notification) { stopRecording() }
+    func windowDidResignKey(_ notification: Notification) {
+        stopRecording()
+        mascot.resetGaze()
+    }
     func windowWillClose(_ notification: Notification) { stopRecording() }
 }
