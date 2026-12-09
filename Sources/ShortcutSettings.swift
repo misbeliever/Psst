@@ -17,6 +17,10 @@ struct LauncherShortcut: Codable, Equatable {
             .map(\.1).joined() + key
     }
 
+    func conflicts(with other: LauncherShortcut) -> Bool {
+        keyCode == other.keyCode && modifiers == other.modifiers
+    }
+
     init(keyCode: UInt32, modifiers: UInt32, key: String) {
         self.keyCode = keyCode
         self.modifiers = modifiers
@@ -166,10 +170,18 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
     @objc private func clearClipboardHistory() {
         clipboard.clear()
+        clearClipboardButton.isEnabled = false
+        clipboardInfo.stringValue = "Clipboard history cleared."
+    }
+
+    func refreshClipboardState(shortcutRegistered: Bool) {
+        guard window.isVisible else { return }
+        showClipboardSettings(shortcutRegistered: shortcutRegistered)
     }
 
     private func showClipboardSettings(shortcutRegistered: Bool) {
         clipboardToggle.state = clipboard.isEnabled ? .on : .off
+        clearClipboardButton.isEnabled = !clipboard.entries.isEmpty
         let storage = "Keeps up to 50 distinct plain-text clips on this Mac."
         if clipboard.isEnabled {
             let shortcut = LauncherShortcut.clipboard.displayName
@@ -209,10 +221,13 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
             if event.keyCode == UInt16(kVK_Escape) {
                 self.stopRecording()
             } else if let candidate = LauncherShortcut(event: event) {
-                if self.update(candidate) {
+                if self.clipboard.isEnabled, candidate.conflicts(with: .clipboard) {
+                    self.message.stringValue = "That shortcut is used by Clipboard History. Try another, or press Escape to cancel."
+                } else if self.update(candidate) {
                     self.shortcut = candidate
                     self.isRegistered = true
                     self.stopRecording()
+                    self.showClipboardSettings(shortcutRegistered: self.updateClipboard())
                 } else {
                     self.message.stringValue = "That shortcut is unavailable. Try another, or press Escape to cancel."
                 }

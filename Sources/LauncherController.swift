@@ -41,6 +41,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let clipboard = ClipboardHistory()
     private var showingClipboard = false
     private var clipboardHotKey: EventHotKeyRef?
+    private var settingsLoaded = false
     private lazy var settings = ShortcutSettings(update: { [weak self] in self?.setShortcut($0) ?? false },
                                                  updateAppearance: { [weak self] in self?.setAppearance($0) },
                                                  clipboard: clipboard,
@@ -57,8 +58,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func applicationDidFinishLaunching(_ notification: Notification) {
         configurePanel()
         clipboard.didChange = { [weak self] in
-            guard let self, self.panel.isVisible, self.showingClipboard else { return }
-            self.updateResults()
+            guard let self else { return }
+            if self.panel.isVisible, self.showingClipboard { self.updateResults() }
+            if self.settingsLoaded {
+                self.settings.refreshClipboardState(shortcutRegistered: self.clipboardHotKey != nil)
+            }
         }
         clipboard.start()
         let edit = NSMenu(title: "Edit")
@@ -114,7 +118,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private func registerClipboardShortcut() -> Bool {
-        guard clipboard.isEnabled else {
+        guard clipboard.isEnabled, !shortcut.conflicts(with: .clipboard) else {
             if let clipboardHotKey { UnregisterEventHotKey(clipboardHotKey) }
             clipboardHotKey = nil
             return false
@@ -142,9 +146,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private func setShortcut(_ candidate: LauncherShortcut) -> Bool {
-        if hotKey != nil, candidate.keyCode == shortcut.keyCode, candidate.modifiers == shortcut.modifiers {
-            return true
-        }
+        if clipboard.isEnabled, candidate.conflicts(with: .clipboard) { return false }
+        if hotKey != nil, candidate.conflicts(with: shortcut) { return true }
         guard let data = try? JSONEncoder().encode(candidate), registerShortcut(candidate) else { return false }
         shortcut = candidate
         UserDefaults.standard.set(data, forKey: "launcherShortcut")
@@ -155,6 +158,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         dismiss()
         // Let the nonactivating launcher release keyboard focus before raising Settings.
         DispatchQueue.main.async {
+            self.settingsLoaded = true
             self.settings.show(shortcut: self.shortcut, isRegistered: self.hotKey != nil,
                                appearance: self.appearance, clipboardShortcutRegistered: self.clipboardHotKey != nil)
         }

@@ -91,6 +91,10 @@ if CommandLine.arguments.contains("--clipboard-self-check") {
     let utility = Application(name: "Terminal", url: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
     precondition(utility.location == "macOS · Utilities")
     precondition(LauncherShortcut.standard.displayName == "⌃⌥Space")
+    precondition(LauncherShortcut.clipboard.conflicts(with: LauncherShortcut(keyCode: LauncherShortcut.clipboard.keyCode,
+                                                                            modifiers: LauncherShortcut.clipboard.modifiers,
+                                                                            key: "v")))
+    precondition(!LauncherShortcut.standard.conflicts(with: .clipboard))
     let shortcutData = try JSONEncoder().encode(LauncherShortcut.standard)
     let restored = try JSONDecoder().decode(LauncherShortcut.self, from: shortcutData)
     precondition(restored == .standard)
