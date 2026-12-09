@@ -298,6 +298,7 @@ final class FooterActionButton: NSControl {
     private let actionLabel = NSTextField(labelWithString: "Open")
     private let returnKey = KeycapView("↵")
     private var hovered = false { didSet { updateAlpha() } }
+    private var pressed = false { didSet { updateAlpha() } }
 
     var theme: LauncherTheme = .system { didSet { updateStyle() } }
     var titleText: String {
@@ -339,15 +340,30 @@ final class FooterActionButton: NSControl {
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func mouseExited(with event: NSEvent) { hovered = false; pressed = false }
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
-        if let action { sendAction(action, to: target) }
+        pressed = true
+        let inside = trackPressUntilMouseUp()
+        pressed = false
+        if inside, let action { sendAction(action, to: target) }
+    }
+
+    private func trackPressUntilMouseUp() -> Bool {
+        guard let window else { return true }
+        var inside = true
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let point = convert(next.locationInWindow, from: nil)
+            inside = bounds.contains(point)
+            pressed = inside
+            if next.type == .leftMouseUp { break }
+        }
+        return inside
     }
 
     private func updateAlpha() {
-        alphaValue = isEnabled ? (hovered ? 0.82 : 1.0) : 0.42
+        alphaValue = isEnabled ? (pressed ? 0.65 : (hovered ? 0.84 : 1.0)) : 0.42
     }
 
     private func updateStyle() {
@@ -356,5 +372,206 @@ final class FooterActionButton: NSControl {
         returnKey.theme = theme
         returnKey.fontSize = isCompact ? 10 : 10.5
         updateAlpha()
+    }
+}
+
+final class ThemeSwitch: NSControl {
+    var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
+    var isWindowActive = true { didSet { if oldValue != isWindowActive { needsDisplay = true } } }
+    var isOn = false {
+        didSet {
+            setAccessibilityValue(isOn ? 1 : 0)
+            needsDisplay = true
+        }
+    }
+    private var pressed = false { didSet { needsDisplay = true } }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 38, height: 22) }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityRole(.checkBox)
+        setAccessibilityValue(0)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        pressed = true
+        var inside = true
+        if let window {
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                inside = bounds.contains(convert(next.locationInWindow, from: nil))
+                pressed = inside
+                if next.type == .leftMouseUp { break }
+            }
+        }
+        pressed = false
+        if inside {
+            isOn.toggle()
+            if let action { sendAction(action, to: target) }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let trackRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let radius = trackRect.height / 2
+        let trackPath = NSBezierPath(roundedRect: trackRect, xRadius: radius, yRadius: radius)
+
+        if isOn {
+            let activeFill = theme.accentColor(windowActive: isWindowActive, appearance: effectiveAppearance)
+            activeFill.setFill()
+            trackPath.fill()
+        } else {
+            let offFill: NSColor = isLight
+                ? palette.surface1.withAlphaComponent(isWindowActive ? 0.78 : 0.55)
+                : NSColor.white.withAlphaComponent(isWindowActive ? 0.16 : 0.10)
+            offFill.setFill()
+            trackPath.fill()
+            let stroke: NSColor = isLight
+                ? palette.border.withAlphaComponent(0.35)
+                : NSColor.white.withAlphaComponent(0.10)
+            stroke.setStroke()
+            trackPath.lineWidth = 1
+            trackPath.stroke()
+        }
+
+        let inset: CGFloat = 2.5
+        let knobHeight = bounds.height - inset * 2
+        let knobWidth = pressed ? knobHeight + 3 : knobHeight
+        let knobX = isOn ? (bounds.width - inset - knobWidth) : inset
+        let knobRect = NSRect(x: knobX, y: inset, width: knobWidth, height: knobHeight)
+        let knobPath = NSBezierPath(roundedRect: knobRect, xRadius: knobHeight / 2, yRadius: knobHeight / 2)
+
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.24)
+        shadow.shadowBlurRadius = 2.5
+        shadow.shadowOffset = NSSize(width: 0, height: -0.8)
+        NSGraphicsContext.saveGraphicsState()
+        shadow.set()
+        NSColor.white.withAlphaComponent(isWindowActive ? 1.0 : 0.88).setFill()
+        knobPath.fill()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+final class ThemeSegmentedControl: NSControl {
+    private let segments: [String]
+    private var hoveredIndex: Int? { didSet { if oldValue != hoveredIndex { needsDisplay = true } } }
+    private var pressedIndex: Int? { didSet { if oldValue != pressedIndex { needsDisplay = true } } }
+    var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
+    var isWindowActive = true { didSet { if oldValue != isWindowActive { needsDisplay = true } } }
+    var selectedSegment: Int = 0 { didSet { if oldValue != selectedSegment { needsDisplay = true } } }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(segments.count) * 84, height: 26) }
+
+    init(labels: [String]) {
+        self.segments = labels
+        super.init(frame: .zero)
+        setAccessibilityRole(.radioGroup)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.inVisibleRect, .activeAlways, .mouseMoved, .mouseEnteredAndExited],
+            owner: self, userInfo: nil
+        ))
+    }
+
+    private func segmentIndex(at point: NSPoint) -> Int? {
+        guard bounds.contains(point), !segments.isEmpty else { return nil }
+        let width = bounds.width / CGFloat(segments.count)
+        return min(segments.count - 1, max(0, Int(point.x / width)))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        hoveredIndex = segmentIndex(at: convert(event.locationInWindow, from: nil))
+    }
+    override func mouseExited(with event: NSEvent) { hoveredIndex = nil; pressedIndex = nil }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        let startIndex = segmentIndex(at: convert(event.locationInWindow, from: nil))
+        pressedIndex = startIndex
+        var current = startIndex
+        if let window {
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                current = segmentIndex(at: convert(next.locationInWindow, from: nil))
+                pressedIndex = current
+                if next.type == .leftMouseUp { break }
+            }
+        }
+        pressedIndex = nil
+        if let chosen = current, chosen != selectedSegment {
+            selectedSegment = chosen
+            if let action { sendAction(action, to: target) }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !segments.isEmpty else { return }
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let outer = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let outerPath = NSBezierPath(roundedRect: outer, xRadius: 7, yRadius: 7)
+
+        let bg: NSColor = isLight
+            ? palette.surface0.withAlphaComponent(0.75)
+            : NSColor.white.withAlphaComponent(0.07)
+        let border: NSColor = isLight
+            ? palette.border.withAlphaComponent(0.38)
+            : NSColor.white.withAlphaComponent(0.12)
+        bg.setFill()
+        outerPath.fill()
+        border.setStroke()
+        outerPath.lineWidth = 1
+        outerPath.stroke()
+
+        let segWidth = bounds.width / CGFloat(segments.count)
+        let accent = theme.accentColor(windowActive: isWindowActive, appearance: effectiveAppearance)
+        for (index, title) in segments.enumerated() {
+            let segRect = NSRect(x: CGFloat(index) * segWidth, y: 0, width: segWidth, height: bounds.height)
+            let isSelected = index == selectedSegment
+            if isSelected {
+                let pillRect = segRect.insetBy(dx: 2.5, dy: 2.5)
+                let pill = NSBezierPath(roundedRect: pillRect, xRadius: 5, yRadius: 5)
+                let fillAlpha: CGFloat = isLight
+                    ? (isWindowActive ? 0.22 : 0.14)
+                    : (isWindowActive ? 0.28 : 0.18)
+                accent.withAlphaComponent(fillAlpha).setFill()
+                pill.fill()
+                accent.withAlphaComponent(isWindowActive ? 0.52 : 0.30).setStroke()
+                pill.lineWidth = 1
+                pill.stroke()
+            } else if hoveredIndex == index || pressedIndex == index {
+                let pillRect = segRect.insetBy(dx: 2.5, dy: 2.5)
+                let pill = NSBezierPath(roundedRect: pillRect, xRadius: 5, yRadius: 5)
+                let hoverFill: NSColor = isLight
+                    ? palette.surface1.withAlphaComponent(pressedIndex == index ? 0.5 : 0.3)
+                    : NSColor.white.withAlphaComponent(pressedIndex == index ? 0.10 : 0.05)
+                hoverFill.setFill()
+                pill.fill()
+            }
+
+            let textColor: NSColor
+            if isSelected {
+                textColor = isLight ? accent : palette.text.withAlphaComponent(isWindowActive ? 1.0 : 0.82)
+            } else {
+                textColor = palette.subtext.withAlphaComponent(isWindowActive ? 0.92 : 0.72)
+            }
+            let font = NSFont.systemFont(ofSize: 12, weight: isSelected ? .semibold : .medium)
+            let attributed = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: textColor])
+            let textSize = attributed.size()
+            let textOrigin = NSPoint(x: segRect.midX - textSize.width / 2, y: segRect.midY - textSize.height / 2)
+            attributed.draw(at: textOrigin)
+        }
     }
 }

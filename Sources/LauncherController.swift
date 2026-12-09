@@ -644,10 +644,21 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                                           y: max(area.minY, area.midY + 120 - panel.frame.height)))
         }
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        let animateEntrance = !measure && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animateEntrance { panel.alphaValue = 0 }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(search)
         applyFieldEditorCaretColor()
         panel.displayIfNeeded()
+        if animateEntrance {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.11
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
+        } else {
+            panel.alphaValue = 1
+        }
         if measure {
             let elapsed = (GetCurrentEventTime() - receivedAt) * 1_000
             print(String(format: "panel_ready_ms=%.2f key=%@ focused=%@", elapsed,
@@ -895,10 +906,15 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             cell.display(name: result.name, matchedIndices: matched, location: "Preferences", icon: icon,
                          tooltip: nil, isRunning: false, actionLabel: action, shortcutNumber: shortcutNumber,
                          isSelected: isSelected, appearance: appearance)
-        case .clipboardHistory, .clipboardEntry:
+        case .clipboardHistory:
             let icon = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
-            cell.display(name: result.name, matchedIndices: matched, location: showingClipboard ? "Text" : "Command",
+            cell.display(name: result.name, matchedIndices: matched, location: "Command",
                          icon: icon, tooltip: nil, isRunning: false, actionLabel: action,
+                         shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
+        case let .clipboardEntry(text):
+            let icon = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
+            cell.display(name: result.name, matchedIndices: matched, location: ClipboardHistory.summary(for: text),
+                         icon: icon, tooltip: text, isRunning: false, actionLabel: action,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         }
         return cell

@@ -75,6 +75,9 @@ if CommandLine.arguments.contains("--clipboard-self-check") {
     precondition(LauncherResult.search("trml", applications: [terminal, vscode]).map(\.name) == ["Terminal"])
     precondition(LauncherResult.search("", applications: [systemSettings]).map(\.name) == ["System Settings"])
     precondition(LauncherResult.search("clip", applications: []).map(\.name) == ["Clipboard History"])
+    precondition(ClipboardHistory.summary(for: "Hello") == "5 chars")
+    precondition(ClipboardHistory.summary(for: "A") == "1 char")
+    precondition(ClipboardHistory.summary(for: "Line 1\nLine 2\nLine 3") == "3 lines · 20 chars")
     let calculator = Application(name: "Calculator", url: URL(fileURLWithPath: "/Calculator.app"))
     let calendar = Application(name: "Calendar", url: URL(fileURLWithPath: "/Calendar.app"))
     let apps = [calculator, calendar, systemSettings]

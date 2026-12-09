@@ -82,6 +82,13 @@ final class ClipboardHistory {
         didChange?()
     }
 
+    static func summary(for text: String) -> String {
+        let chars = text.count
+        let charLabel = chars == 1 ? "1 char" : "\(chars) chars"
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+        return lines > 1 ? "\(lines) lines · \(charLabel)" : charLabel
+    }
+
     private func save() {
         defaults.set(entries, forKey: Self.entriesKey)
         didChange?()

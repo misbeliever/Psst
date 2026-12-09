@@ -59,6 +59,7 @@ struct LauncherShortcut: Codable, Equatable {
 private final class ThemeSwatchButton: NSControl {
     let themeOption: LauncherTheme
     var activeTheme: LauncherTheme = .system { didSet { updateCaption(); needsDisplay = true } }
+    var isWindowActive = true { didSet { if oldValue != isWindowActive { needsDisplay = true } } }
     var isChosen = false { didSet { updateCaption(); needsDisplay = true } }
     private var hovered = false { didSet { needsDisplay = true } }
     private let caption = NSTextField(labelWithString: "")
@@ -136,14 +137,15 @@ private final class ThemeSwatchButton: NSControl {
 
         let activePalette = activeTheme.palette
         let isLight = activeTheme.resolvedIsLight(for: effectiveAppearance)
+        let ringColor = activeTheme.accentColor(windowActive: isWindowActive, appearance: effectiveAppearance)
         if isChosen {
             let outer = NSBezierPath(roundedRect: swatchRect.insetBy(dx: -2, dy: -2), xRadius: 8.5, yRadius: 8.5)
-            activePalette.accent.withAlphaComponent(0.28).setStroke()
+            ringColor.withAlphaComponent(isWindowActive ? 0.28 : 0.16).setStroke()
             outer.lineWidth = 3.5
             outer.stroke()
 
             let ring = NSBezierPath(roundedRect: swatchRect.insetBy(dx: -0.5, dy: -0.5), xRadius: 7.5, yRadius: 7.5)
-            activePalette.accent.setStroke()
+            ringColor.setStroke()
             ring.lineWidth = 1.8
             ring.stroke()
         } else {
@@ -204,10 +206,12 @@ private final class VersionPillView: NSView {
 
 private final class AccentSliderCell: NSSliderCell {
     var theme: LauncherTheme = .system
+    var isWindowActive = true
 
     override func drawBar(inside rect: NSRect, flipped: Bool) {
         let palette = theme.palette
-        let isLight = theme.resolvedIsLight(for: controlView?.effectiveAppearance ?? .currentDrawing())
+        let effective = controlView?.effectiveAppearance ?? .currentDrawing()
+        let isLight = theme.resolvedIsLight(for: effective)
         let barHeight: CGFloat = 4.5
         let barRect = NSRect(x: rect.minX, y: rect.midY - barHeight / 2, width: rect.width, height: barHeight)
         let trackPath = NSBezierPath(roundedRect: barRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
@@ -222,7 +226,7 @@ private final class AccentSliderCell: NSSliderCell {
         let fillWidth = max(barHeight, barRect.width * fraction)
         let fillRect = NSRect(x: barRect.minX, y: barRect.minY, width: fillWidth, height: barHeight)
         let fillPath = NSBezierPath(roundedRect: fillRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
-        palette.accent.setFill()
+        theme.accentColor(windowActive: isWindowActive, appearance: effective).setFill()
         fillPath.fill()
     }
 
@@ -269,8 +273,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private var primaryLabels: [NSTextField] = []
 
     private let swatchButtons: [ThemeSwatchButton] = LauncherTheme.allCases.map { ThemeSwatchButton(theme: $0) }
-    private let layoutControl = NSSegmentedControl(labels: LauncherLayout.allCases.map(\.title),
-                                                   trackingMode: .selectOne, target: nil, action: nil)
+    private let layoutControl = ThemeSegmentedControl(labels: LauncherLayout.allCases.map(\.title))
     private let opacitySliderCell = AccentSliderCell()
     private let opacitySlider = NSSlider(value: LauncherAppearance.defaultOpacity,
                                          minValue: LauncherAppearance.minOpacity,
@@ -285,10 +288,10 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let statusDot = RunningDotView()
     private let statusMessage = NSTextField(wrappingLabelWithString: "")
 
-    private let loginSwitch = NSSwitch()
+    private let loginSwitch = ThemeSwitch()
     private let loginInfo = NSTextField(wrappingLabelWithString: "Launch Psst automatically after restart.")
 
-    private let clipboardSwitch = NSSwitch()
+    private let clipboardSwitch = ThemeSwitch()
     private let clipboardInfo = NSTextField(wrappingLabelWithString: "")
     private let clearClipboardButton = NSButton(title: "Clear", target: nil, action: nil)
 
@@ -376,7 +379,6 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         let modeLabel = makePrimaryLabel("Window mode")
         layoutControl.target = self
         layoutControl.action = #selector(changeAppearance)
-        layoutControl.controlSize = .regular
         layoutControl.setAccessibilityLabel("Window mode")
         let modeRow = makeCardRow(left: modeLabel, right: layoutControl)
 
@@ -597,6 +599,16 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
+        setControlsActive(true)
+    }
+
+    private func setControlsActive(_ active: Bool) {
+        for swatch in swatchButtons { swatch.isWindowActive = active }
+        layoutControl.isWindowActive = active
+        opacitySliderCell.isWindowActive = active
+        opacitySlider.needsDisplay = true
+        loginSwitch.isWindowActive = active
+        clipboardSwitch.isWindowActive = active
     }
 
     @objc private func selectThemeSwatch(_ sender: ThemeSwatchButton) {
@@ -622,7 +634,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     }
 
     @objc private func changeOpenAtLogin() {
-        let wantsEnabled = loginSwitch.state == .on
+        let wantsEnabled = loginSwitch.isOn
         let service = SMAppService.mainApp
         do {
             if wantsEnabled {
@@ -641,22 +653,22 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         let status = SMAppService.mainApp.status
         switch status {
         case .enabled:
-            loginSwitch.state = .on
+            loginSwitch.isOn = true
             loginInfo.stringValue = "Psst will open automatically when you sign in."
         case .requiresApproval:
-            loginSwitch.state = .on
+            loginSwitch.isOn = true
             loginInfo.stringValue = "Approve Psst in System Settings → Login Items."
         case .notRegistered, .notFound:
-            loginSwitch.state = .off
+            loginSwitch.isOn = false
             loginInfo.stringValue = "Launch Psst automatically after restart."
         @unknown default:
-            loginSwitch.state = .off
+            loginSwitch.isOn = false
             loginInfo.stringValue = "Launch Psst automatically after restart."
         }
     }
 
     @objc private func changeClipboard() {
-        clipboard.setEnabled(clipboardSwitch.state == .on)
+        clipboard.setEnabled(clipboardSwitch.isOn)
         showClipboardSettings(shortcutRegistered: updateClipboard())
     }
 
@@ -672,7 +684,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     }
 
     private func showClipboardSettings(shortcutRegistered: Bool) {
-        clipboardSwitch.state = clipboard.isEnabled ? .on : .off
+        clipboardSwitch.isOn = clipboard.isEnabled
         clearClipboardButton.isHidden = clipboard.entries.isEmpty
         clearClipboardButton.isEnabled = !clipboard.entries.isEmpty
         if clipboard.isEnabled {
@@ -712,6 +724,9 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
             swatch.activeTheme = theme
             swatch.isChosen = swatch.themeOption == theme
         }
+        layoutControl.theme = theme
+        loginSwitch.theme = theme
+        clipboardSwitch.theme = theme
         clearGlyph.contentTintColor = palette.muted
         solidGlyph.contentTintColor = palette.subtext
         opacitySliderCell.theme = theme
@@ -788,7 +803,12 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
             : "Shortcut unavailable. Choose another."
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        setControlsActive(true)
+    }
+
     func windowDidResignKey(_ notification: Notification) {
+        setControlsActive(false)
         stopRecording()
         mascot.resetGaze()
     }

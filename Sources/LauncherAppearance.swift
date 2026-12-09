@@ -112,6 +112,14 @@ enum LauncherTheme: String, CaseIterable {
         if self != .system { return palette.isLight }
         return appearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua
     }
+
+    func accentColor(windowActive: Bool, appearance: NSAppearance) -> NSColor {
+        let p = palette
+        guard !windowActive else { return p.accent }
+        let isLight = resolvedIsLight(for: appearance)
+        let target = isLight ? p.surface1 : p.mantle
+        return p.accent.blended(withFraction: isLight ? 0.45 : 0.52, of: target) ?? p.accent.withAlphaComponent(0.55)
+    }
 }
 
 private extension NSColor {

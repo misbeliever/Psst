@@ -464,6 +464,7 @@ final class LauncherResultCell: NSTableCellView {
 final class LauncherResultRow: NSTableRowView {
     var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
     private var isHovered = false { didSet { if oldValue != isHovered { needsDisplay = true } } }
+    private var isPressed = false { didSet { if oldValue != isPressed { needsDisplay = true } } }
 
     override var isSelected: Bool {
         didSet {
@@ -483,17 +484,23 @@ final class LauncherResultRow: NSTableRowView {
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false }
+    override func mouseExited(with event: NSEvent) { isHovered = false; isPressed = false }
+
+    override func mouseDown(with event: NSEvent) {
+        isPressed = true
+        super.mouseDown(with: event)
+        isPressed = false
+    }
 
     override func drawBackground(in dirtyRect: NSRect) {
-        guard isHovered, !isSelected else { return }
+        guard (isHovered || isPressed), !isSelected else { return }
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
         let rect = bounds.insetBy(dx: 0.5, dy: 2)
         let radius: CGFloat = bounds.height < 40 ? 9 : 12
         let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
         let fill: NSColor = isLight
-            ? theme.palette.surface0.withAlphaComponent(0.45)
-            : NSColor.white.withAlphaComponent(0.055)
+            ? theme.palette.surface0.withAlphaComponent(isPressed ? 0.68 : 0.45)
+            : NSColor.white.withAlphaComponent(isPressed ? 0.11 : 0.055)
         fill.setFill()
         path.fill()
     }
@@ -506,12 +513,13 @@ final class LauncherResultRow: NSTableRowView {
         let radius: CGFloat = bounds.height < 40 ? 9 : 12
         let path = NSBezierPath(roundedRect: selection, xRadius: radius, yRadius: radius)
 
-        let fillAlpha: CGFloat
+        let baseAlpha: CGFloat
         if contrast {
-            fillAlpha = isLight ? 0.30 : 0.36
+            baseAlpha = isLight ? 0.30 : 0.36
         } else {
-            fillAlpha = isLight ? 0.14 : 0.20
+            baseAlpha = isLight ? 0.14 : 0.20
         }
+        let fillAlpha = isPressed ? min(0.45, baseAlpha + 0.08) : baseAlpha
         palette.accent.withAlphaComponent(fillAlpha).setFill()
         path.fill()
 
