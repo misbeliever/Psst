@@ -63,12 +63,11 @@ enum LauncherResult {
         }
         let counts = history.counts(for: query)
         return (apps + [.settings, .clipboardHistory])
-            .map { result in
-                let rank = result.rank(for: query)
+            .compactMap { result -> (result: Self, rank: Int, picks: Int)? in
+                guard let rank = result.rank(for: query) else { return nil }
                 let picks = result.appPath.flatMap { counts[$0] } ?? 0
                 return (result: result, rank: rank, picks: picks)
             }
-            .filter { $0.rank < 3 }
             .sorted {
                 if $0.rank == 0 || $1.rank == 0 { return $0.rank < $1.rank }
                 if $0.picks != $1.picks { return $0.picks > $1.picks }
@@ -77,11 +76,96 @@ enum LauncherResult {
             .map(\.result)
     }
 
-    func rank(for query: String) -> Int {
-        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        guard let range = name.range(of: query, options: options) else { return 3 }
-        if range == name.startIndex..<name.endIndex { return 0 }
-        return range.lowerBound == name.startIndex ? 1 : 2
+    func rank(for query: String) -> Int? {
+        let foldedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        guard !foldedQuery.isEmpty else { return nil }
+        let queryChars = Array(foldedQuery)
+        let tokens = Self.tokens(for: name)
+        let compactQuery = queryChars.filter { !$0.isWhitespace }
+
+        if let index = Self.substringIndex(of: queryChars, in: tokens) {
+            if index == 0 { return tokens.count == queryChars.count ? 0 : 1 }
+            if Self.substringIndex(of: queryChars, in: tokens, wordStartOnly: true) != nil { return 2 }
+            if !compactQuery.isEmpty, Self.matchesWordBoundaries(compactQuery, in: tokens) { return 3 }
+            return 4
+        }
+        guard !compactQuery.isEmpty else { return nil }
+        if Self.matchesWordBoundaries(compactQuery, in: tokens) { return 3 }
+        if compactQuery.count >= 3, Self.matchesSubsequence(compactQuery, in: tokens) { return 5 }
+        return nil
+    }
+
+    private struct Token {
+        let char: Character
+        let isWordStart: Bool
+    }
+
+    private static func tokens(for text: String) -> [Token] {
+        var result: [Token] = []
+        result.reserveCapacity(text.count)
+        var previous: Character?
+        for character in text {
+            let isWordStart: Bool
+            if let previous {
+                let prevAlnum = previous.isLetter || previous.isNumber
+                isWordStart = !prevAlnum
+                    || (previous.isLowercase && character.isUppercase)
+                    || (previous.isNumber && character.isLetter)
+            } else {
+                isWordStart = true
+            }
+            let folded = String(character).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            for (offset, foldedChar) in folded.enumerated() {
+                result.append(Token(char: foldedChar, isWordStart: offset == 0 && isWordStart))
+            }
+            previous = character
+        }
+        return result
+    }
+
+    private static func substringIndex(of query: [Character], in tokens: [Token],
+                                       wordStartOnly: Bool = false) -> Int? {
+        guard !query.isEmpty, query.count <= tokens.count else { return nil }
+        let limit = tokens.count - query.count
+        for start in 0...limit {
+            if wordStartOnly, !tokens[start].isWordStart { continue }
+            var matched = true
+            for offset in 0..<query.count where tokens[start + offset].char != query[offset] {
+                matched = false
+                break
+            }
+            if matched { return start }
+        }
+        return nil
+    }
+
+    private static func matchesWordBoundaries(_ query: [Character], in tokens: [Token]) -> Bool {
+        var prev = Array(repeating: false, count: query.count)
+        var seen = Array(repeating: false, count: query.count)
+        for token in tokens {
+            var next = Array(repeating: false, count: query.count)
+            for j in 0..<query.count where token.char == query[j] {
+                if j == 0 {
+                    next[0] = token.isWordStart
+                } else if prev[j - 1] || (token.isWordStart && seen[j - 1]) {
+                    next[j] = true
+                }
+            }
+            if next[query.count - 1] { return true }
+            for j in 0..<query.count where next[j] { seen[j] = true }
+            prev = next
+        }
+        return false
+    }
+
+    private static func matchesSubsequence(_ query: [Character], in tokens: [Token]) -> Bool {
+        var index = 0
+        for token in tokens where token.char == query[index] {
+            index += 1
+            if index == query.count { return true }
+        }
+        return false
     }
 }
 
