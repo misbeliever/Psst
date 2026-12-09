@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import ServiceManagement
 
 struct LauncherShortcut: Codable, Equatable {
     let keyCode: UInt32
@@ -258,7 +259,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let appSubtitle = NSTextField(labelWithString: "Quiet, instant app launcher for macOS")
 
     private let appearanceHeading = NSTextField(labelWithString: "Appearance")
-    private let shortcutsHeading = NSTextField(labelWithString: "Shortcuts")
+    private let shortcutsHeading = NSTextField(labelWithString: "General")
     private let clipboardHeading = NSTextField(labelWithString: "Clipboard History")
 
     private let appearanceCard = GlassCardView()
@@ -283,6 +284,9 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let recordButton = NSButton(title: "Change…", target: nil, action: nil)
     private let statusDot = RunningDotView()
     private let statusMessage = NSTextField(wrappingLabelWithString: "")
+
+    private let loginSwitch = NSSwitch()
+    private let loginInfo = NSTextField(wrappingLabelWithString: "Launch Psst automatically after restart.")
 
     private let clipboardSwitch = NSSwitch()
     private let clipboardInfo = NSTextField(wrappingLabelWithString: "")
@@ -433,7 +437,20 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         shortcutRight.spacing = 8
 
         let shortcutRow = makeCardRow(left: shortcutLeft, right: shortcutRight)
-        populateCard(shortcutsCard, rows: [shortcutRow])
+
+        let loginLabel = makePrimaryLabel("Open at login")
+        loginInfo.font = .systemFont(ofSize: 11.5, weight: .regular)
+        let loginTextStack = NSStackView(views: [loginLabel, loginInfo])
+        loginTextStack.orientation = .vertical
+        loginTextStack.alignment = .leading
+        loginTextStack.spacing = 3
+
+        loginSwitch.target = self
+        loginSwitch.action = #selector(changeOpenAtLogin)
+        loginSwitch.setAccessibilityLabel("Open at login")
+        let loginRow = makeCardRow(left: loginTextStack, right: loginSwitch)
+
+        populateCard(shortcutsCard, rows: [shortcutRow, loginRow])
 
         // 4. Single-row Clipboard History card
         let clipboardLabel = makePrimaryLabel("Save clipboard history")
@@ -574,6 +591,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         self.shortcut = shortcut
         self.isRegistered = isRegistered
         showCurrentShortcut()
+        showOpenAtLoginState()
         showClipboardSettings(shortcutRegistered: clipboardShortcutRegistered)
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         NSApp.activate()
@@ -601,6 +619,40 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         opacityValueLabel.stringValue = "\(Int((currentAppearance.opacity * 100).rounded()))%"
         surface.opacity = currentAppearance.settingsOpacity
         updateAppearance(currentAppearance)
+    }
+
+    @objc private func changeOpenAtLogin() {
+        let wantsEnabled = loginSwitch.state == .on
+        let service = SMAppService.mainApp
+        do {
+            if wantsEnabled {
+                try service.register()
+            } else {
+                try service.unregister()
+            }
+            showOpenAtLoginState()
+        } catch {
+            showOpenAtLoginState()
+            loginInfo.stringValue = "Couldn’t update login item. Move Psst to Applications and try again."
+        }
+    }
+
+    private func showOpenAtLoginState() {
+        let status = SMAppService.mainApp.status
+        switch status {
+        case .enabled:
+            loginSwitch.state = .on
+            loginInfo.stringValue = "Psst will open automatically when you sign in."
+        case .requiresApproval:
+            loginSwitch.state = .on
+            loginInfo.stringValue = "Approve Psst in System Settings → Login Items."
+        case .notRegistered, .notFound:
+            loginSwitch.state = .off
+            loginInfo.stringValue = "Launch Psst automatically after restart."
+        @unknown default:
+            loginSwitch.state = .off
+            loginInfo.stringValue = "Launch Psst automatically after restart."
+        }
     }
 
     @objc private func changeClipboard() {
@@ -666,6 +718,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         opacitySlider.needsDisplay = true
         opacityValueLabel.textColor = palette.subtext
         statusMessage.textColor = palette.subtext
+        loginInfo.textColor = palette.subtext
         clipboardInfo.textColor = palette.subtext
         statusDot.color = isRegistered ? palette.green : .systemOrange
         rebuildShortcutKeycaps()

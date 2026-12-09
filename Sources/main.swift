@@ -120,7 +120,7 @@ if CommandLine.arguments.contains("--clipboard-self-check") {
     precondition(MidnightPeek.eyeOffset(toward: .zero) == .zero)
     precondition(MidnightPeek.eyeOffset(toward: NSPoint(x: -100, y: 0)) == NSPoint(x: -23, y: 0))
     let menuBarIcon = MidnightPeek.menuBarImage()
-    precondition(menuBarIcon.isTemplate && menuBarIcon.size.height == 18)
+    precondition(menuBarIcon.isTemplate && menuBarIcon.size == NSSize(width: 22, height: 18))
     let distantCat = MidnightPeek.pose(at: 1.2)
     let duckingCat = MidnightPeek.pose(at: 0.7)
     let reachingCat = MidnightPeek.pose(at: 0.1)

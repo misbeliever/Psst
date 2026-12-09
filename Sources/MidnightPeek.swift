@@ -47,44 +47,47 @@ final class MidnightPeek: NSView {
         return NSPoint(x: pointer.x * scale, y: pointer.y * scale)
     }
 
-    /// Template menu-bar icon matching the Midnight Peek app icon silhouette.
+    /// Template menu-bar icon matching the Midnight Peek app icon silhouette (22×18 full-height).
     static func menuBarImage() -> NSImage {
-        let image = NSImage(size: NSSize(width: 19, height: 18), flipped: true) { rect in
+        let image = NSImage(size: NSSize(width: 22, height: 18), flipped: true) { _ in
             NSGraphicsContext.saveGraphicsState()
             defer { NSGraphicsContext.restoreGraphicsState() }
 
-            let scale = min(rect.width, rect.height) / 1_000
-            let dx = (rect.width - 1_000 * scale) / 2
-            (AffineTransform(translationByX: dx, byY: 0) as NSAffineTransform).concat()
-            (AffineTransform(scaleByX: scale, byY: scale) as NSAffineTransform).concat()
+            let leftX: CGFloat = 1.0
+            let rightX: CGFloat = 21.0
+            let topY: CGFloat = 1.0
+            let bottomY: CGFloat = 13.4
+            let width = rightX - leftX
+            let height = bottomY - topY
+
+            func pt(_ nx: CGFloat, _ ny: CGFloat) -> NSPoint {
+                NSPoint(x: leftX + width * (nx / 1_000), y: topY + height * (ny / 1_000))
+            }
 
             let cat = NSBezierPath()
             cat.windingRule = .evenOdd
-            cat.move(to: NSPoint(x: 92, y: 730))
-            cat.curve(to: NSPoint(x: 158, y: 586), controlPoint1: NSPoint(x: 108, y: 668),
-                      controlPoint2: NSPoint(x: 132, y: 622))
-            cat.curve(to: NSPoint(x: 244, y: 215), controlPoint1: NSPoint(x: 146, y: 424),
-                      controlPoint2: NSPoint(x: 182, y: 205))
-            cat.curve(to: NSPoint(x: 400, y: 382), controlPoint1: NSPoint(x: 286, y: 209),
-                      controlPoint2: NSPoint(x: 360, y: 312))
-            cat.curve(to: NSPoint(x: 600, y: 382), controlPoint1: NSPoint(x: 458, y: 348),
-                      controlPoint2: NSPoint(x: 542, y: 348))
-            cat.curve(to: NSPoint(x: 756, y: 215), controlPoint1: NSPoint(x: 640, y: 312),
-                      controlPoint2: NSPoint(x: 714, y: 209))
-            cat.curve(to: NSPoint(x: 842, y: 586), controlPoint1: NSPoint(x: 818, y: 205),
-                      controlPoint2: NSPoint(x: 854, y: 424))
-            cat.curve(to: NSPoint(x: 908, y: 730), controlPoint1: NSPoint(x: 868, y: 622),
-                      controlPoint2: NSPoint(x: 892, y: 668))
+            cat.move(to: pt(40, 1_000))
+            cat.curve(to: pt(118, 725), controlPoint1: pt(58, 885), controlPoint2: pt(88, 795))
+            cat.curve(to: pt(222, 0), controlPoint1: pt(105, 410), controlPoint2: pt(148, 0))
+            cat.curve(to: pt(392, 305), controlPoint1: pt(275, 0), controlPoint2: pt(352, 185))
+            cat.curve(to: pt(608, 305), controlPoint1: pt(458, 250), controlPoint2: pt(542, 250))
+            cat.curve(to: pt(778, 0), controlPoint1: pt(648, 185), controlPoint2: pt(725, 0))
+            cat.curve(to: pt(882, 725), controlPoint1: pt(852, 0), controlPoint2: pt(895, 410))
+            cat.curve(to: pt(960, 1_000), controlPoint1: pt(912, 795), controlPoint2: pt(942, 885))
             cat.close()
 
-            for x: CGFloat in [365, 635] {
-                cat.appendOval(in: NSRect(x: x - 72, y: 522, width: 144, height: 144))
+            let eyeDiameter = width * 0.175
+            let eyeCenterY = topY + height * 0.66
+            for cx: CGFloat in [0.355, 0.645] {
+                let ex = leftX + width * cx - eyeDiameter / 2
+                cat.appendOval(in: NSRect(x: ex, y: eyeCenterY - eyeDiameter / 2,
+                                          width: eyeDiameter, height: eyeDiameter))
             }
             NSColor.black.setFill()
             cat.fill()
 
-            let ledge = NSBezierPath(roundedRect: NSRect(x: 45, y: 788, width: 910, height: 76),
-                                     xRadius: 38, yRadius: 38)
+            let ledge = NSBezierPath(roundedRect: NSRect(x: 0.8, y: 14.9, width: 20.4, height: 2.1),
+                                     xRadius: 1.05, yRadius: 1.05)
             ledge.fill()
             return true
         }

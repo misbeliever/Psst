@@ -52,7 +52,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     private var appearance = LauncherAppearance(defaults: .standard)
     private let icons = NSCache<NSURL, NSImage>()
-    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var applications: [Application] = []
     private var results: [LauncherResult] = []
     private var runningBundleURLs: Set<URL> = []
