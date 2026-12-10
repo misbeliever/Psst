@@ -3,80 +3,77 @@ import Carbon.HIToolbox
 
 final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource,
                       NSTableViewDelegate, NSWindowDelegate {
-    private let panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 416),
+    let panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 416),
                                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    private let surface = LauncherSurface()
-    private let searchHeader = NSView()
-    private let searchIcon = NSImageView()
-    private let search = NSTextField()
-    private let clearButton = NSButton()
-    private let clipboardPill = ActionPillButton(title: LauncherShortcut.clipboard.displayName,
+    let surface = LauncherSurface()
+    let searchHeader = NSView()
+    let searchIcon = NSImageView()
+    let search = NSTextField()
+    let clearButton = NSButton()
+    let clipboardPill = ActionPillButton(title: LauncherShortcut.clipboard.displayName,
                                                  symbolName: "clipboard", fontSize: 11.5)
-    private let trailingSearchStack = NSStackView()
-    private let peekBadge = MidnightPeekMark()
-    private let headerDivider = HairlineView()
-    private let sectionHeader = NSView()
-    private let sectionLabel = NSTextField(labelWithString: "APPLICATIONS")
-    private let resultArea = NSView()
-    private let scroll = NSScrollView()
-    private let table = NSTableView()
-    private let selectionPill = SelectionPillView()
-    private var suppressNextSelectionSlide = true
-    private let emptyMessage = NSTextField(labelWithString: "")
-    private let footerDivider = HairlineView()
-    private let footer = FooterWashView()
-    private let hintStack = NSStackView()
-    private let navigateKey = KeycapView("↑↓")
-    private let navigateLabel = NSTextField(labelWithString: "Navigate")
-    private let closeKey = KeycapView("Esc")
-    private let closeLabel = NSTextField(labelWithString: "Close")
-    private let clipboardKey = KeycapView(LauncherShortcut.clipboard.displayName)
-    private let clipboardHintLabel = NSTextField(labelWithString: "Clipboard")
-    private let clipboardHintGroup = NSStackView()
-    private let statusMessage = NSTextField(labelWithString: "")
-    private let openTrigger = FooterActionButton()
+    let trailingSearchStack = NSStackView()
+    let peekBadge = MidnightPeekMark()
+    let headerDivider = HairlineView()
+    let sectionHeader = NSView()
+    let sectionLabel = NSTextField(labelWithString: "APPLICATIONS")
+    let resultArea = NSView()
+    let scroll = NSScrollView()
+    let table = NSTableView()
+    let selectionPill = SelectionPillView()
+    var suppressNextSelectionSlide = true
+    let emptyMessage = NSTextField(labelWithString: "")
+    let footerDivider = HairlineView()
+    let footer = FooterWashView()
+    let hintStack = NSStackView()
+    let navigateKey = KeycapView("↑↓")
+    let navigateLabel = NSTextField(labelWithString: "Navigate")
+    let closeKey = KeycapView("Esc")
+    let closeLabel = NSTextField(labelWithString: "Close")
+    let clipboardKey = KeycapView(LauncherShortcut.clipboard.displayName)
+    let clipboardHintLabel = NSTextField(labelWithString: "Clipboard")
+    let clipboardHintGroup = NSStackView()
+    let statusMessage = NSTextField(labelWithString: "")
+    let openTrigger = FooterActionButton()
 
-    private lazy var headerHeight = searchHeader.heightAnchor.constraint(equalToConstant: appearance.layout.searchHeight)
-    private lazy var sectionHeight = sectionHeader.heightAnchor.constraint(equalToConstant: appearance.layout.sectionHeight)
-    private lazy var footerHeight = footer.heightAnchor.constraint(equalToConstant: appearance.layout.footerHeight)
-    private lazy var searchLeading = searchIcon.leadingAnchor.constraint(equalTo: searchHeader.leadingAnchor, constant: 18)
-    private lazy var searchTrailing = searchHeader.trailingAnchor.constraint(equalTo: trailingSearchStack.trailingAnchor, constant: 16)
-    private lazy var searchIconWidth = searchIcon.widthAnchor.constraint(equalToConstant: 20)
-    private lazy var peekWidth = peekBadge.widthAnchor.constraint(equalToConstant: 24)
-    private lazy var peekHeight = peekBadge.heightAnchor.constraint(equalToConstant: 24)
-    private lazy var scrollLeading = scroll.leadingAnchor.constraint(equalTo: resultArea.leadingAnchor, constant: 10)
-    private lazy var scrollTrailing = resultArea.trailingAnchor.constraint(equalTo: scroll.trailingAnchor, constant: 10)
-    private lazy var scrollTop = scroll.topAnchor.constraint(equalTo: resultArea.topAnchor, constant: 4)
-    private lazy var scrollBottom = resultArea.bottomAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8)
-    private lazy var sectionLeading = sectionLabel.leadingAnchor.constraint(equalTo: sectionHeader.leadingAnchor, constant: 18)
-    private lazy var footerLeading = hintStack.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 16)
-    private lazy var footerTrailing = footer.trailingAnchor.constraint(equalTo: openTrigger.trailingAnchor, constant: 16)
+    lazy var headerHeight = searchHeader.heightAnchor.constraint(equalToConstant: appearance.layout.searchHeight)
+    lazy var sectionHeight = sectionHeader.heightAnchor.constraint(equalToConstant: appearance.layout.sectionHeight)
+    lazy var footerHeight = footer.heightAnchor.constraint(equalToConstant: appearance.layout.footerHeight)
+    lazy var searchLeading = searchIcon.leadingAnchor.constraint(equalTo: searchHeader.leadingAnchor, constant: 18)
+    lazy var searchTrailing = searchHeader.trailingAnchor.constraint(equalTo: trailingSearchStack.trailingAnchor, constant: 16)
+    lazy var searchIconWidth = searchIcon.widthAnchor.constraint(equalToConstant: 20)
+    lazy var peekWidth = peekBadge.widthAnchor.constraint(equalToConstant: 24)
+    lazy var peekHeight = peekBadge.heightAnchor.constraint(equalToConstant: 24)
+    lazy var scrollLeading = scroll.leadingAnchor.constraint(equalTo: resultArea.leadingAnchor, constant: 10)
+    lazy var scrollTrailing = resultArea.trailingAnchor.constraint(equalTo: scroll.trailingAnchor, constant: 10)
+    lazy var scrollTop = scroll.topAnchor.constraint(equalTo: resultArea.topAnchor, constant: 4)
+    lazy var scrollBottom = resultArea.bottomAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8)
+    lazy var sectionLeading = sectionLabel.leadingAnchor.constraint(equalTo: sectionHeader.leadingAnchor, constant: 18)
+    lazy var footerLeading = hintStack.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 16)
+    lazy var footerTrailing = footer.trailingAnchor.constraint(equalTo: openTrigger.trailingAnchor, constant: 16)
 
-    private var appearance = LauncherAppearance(defaults: .standard)
-    private let icons = NSCache<NSURL, NSImage>()
-    private var paneIcons: [String: NSImage] = [:]
-    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private var applications: [Application] = []
-    private var results: [LauncherResult] = []
-    private var renderedQuery: String?
-    private var renderedClipboardMode = false
-    private var needsTableReload = true
-    private var resultsWarmForEmptyAppMode = false
-    private var runningAppsByURL: [URL: NSRunningApplication] = [:]
-    private var workspaceObservers: [NSObjectProtocol] = []
-    private var lastApplicationRefresh: TimeInterval = 0
-    private static let applicationRefreshInterval: TimeInterval = 30
-    private var hotKey: EventHotKeyRef?
-    private var hotKeyID: UInt32 = 0
-    private var shortcut = UserDefaults.standard.data(forKey: "launcherShortcut")
+    var appearance = LauncherAppearance(defaults: .standard)
+    let icons = NSCache<NSURL, NSImage>()
+    var paneIcons: [String: NSImage] = [:]
+    let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    var applications: [Application] = []
+    var results: [LauncherResult] = []
+    var renderedQuery: String?
+    var renderedClipboardMode = false
+    var needsTableReload = true
+    var resultsWarmForEmptyAppMode = false
+    let runningApps = RunningAppsMonitor()
+    let hotKeys = GlobalHotKeyManager()
+    var lastApplicationRefresh: TimeInterval = 0
+    static let applicationRefreshInterval: TimeInterval = 30
+    var shortcut = UserDefaults.standard.data(forKey: "launcherShortcut")
         .flatMap { try? JSONDecoder().decode(LauncherShortcut.self, from: $0) } ?? .standard
-    private let clipboard = ClipboardHistory()
-    private var showingClipboard = false
-    private var clipboardHotKey: EventHotKeyRef?
-    private var settingsLoaded = false
-    private var previewingFromSettings = false
-    private var settingsIconCache: (theme: LauncherTheme, image: NSImage)?
-    private lazy var settings: ShortcutSettings = {
+    let clipboard = ClipboardHistory()
+    var showingClipboard = false
+    var settingsLoaded = false
+    var previewingFromSettings = false
+    var settingsIconCache: (theme: LauncherTheme, image: NSImage)?
+    lazy var settings: ShortcutSettings = {
         let controller = ShortcutSettings(
             update: { [weak self] in self?.setShortcut($0) ?? false },
             updateAppearance: { [weak self] in self?.setAppearance($0) },
@@ -86,13 +83,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         controller.onClose = { [weak self] in self?.endSettingsPreview() }
         return controller
     }()
-    private var eventHandler: EventHandlerRef?
-    private var refreshing = false
-    private var opening = false
-    private let measure = CommandLine.arguments.contains("--measure")
-    private let positionKey = "launcherTopLeft"
-    private static let historyKey = "launcherHistory"
-    private var history = UserDefaults.standard.data(forKey: Launcher.historyKey)
+    var refreshing = false
+    var opening = false
+    let measure = CommandLine.arguments.contains("--measure")
+    let positionKey = "launcherTopLeft"
+    static let historyKey = "launcherHistory"
+    var history = UserDefaults.standard.data(forKey: Launcher.historyKey)
         .flatMap { try? JSONDecoder().decode(LauncherHistory.self, from: $0) } ?? LauncherHistory()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -103,7 +99,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                 self.updateResults()
             }
             if self.settingsLoaded {
-                self.settings.refreshClipboardState(shortcutRegistered: self.clipboardHotKey != nil)
+                self.settings.refreshClipboardState(shortcutRegistered: self.hotKeys.isClipboardRegistered)
             }
         }
         clipboard.start()
@@ -144,67 +140,25 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         menu.addItem(withTitle: "Quit Psst", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
-        var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        let handlerStatus = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
-            guard let event, let context else { return OSStatus(eventNotHandledErr) }
-            let launcher = Unmanaged<Launcher>.fromOpaque(context).takeUnretainedValue()
-            var id = EventHotKeyID()
-            let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
-                                           EventParamType(typeEventHotKeyID), nil,
-                                           MemoryLayout<EventHotKeyID>.size, nil, &id)
-            guard status == noErr, id.signature == 0x514C4E43 else { return OSStatus(eventNotHandledErr) }
-            switch id.id {
-            case launcher.hotKeyID: launcher.toggle(receivedAt: GetEventTime(event))
-            case 3: launcher.openClipboard()
-            default: return OSStatus(eventNotHandledErr)
-            }
-            return noErr
-        }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &eventHandler)
-        if handlerStatus == noErr { _ = registerShortcut(shortcut) }
+        hotKeys.onMainPressed = { [weak self] receivedAt in self?.toggle(receivedAt: receivedAt) }
+        hotKeys.onClipboardPressed = { [weak self] in self?.openClipboard() }
+        if hotKeys.install() { _ = hotKeys.registerMain(shortcut) }
         _ = registerClipboardShortcut()
-        observeRunningApplications()
-        refreshApplications(force: true)
-    }
 
-    private func observeRunningApplications() {
-        syncRunningApplications()
-        let center = NSWorkspace.shared.notificationCenter
-        let launchObserver = center.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let self,
-                  let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  let url = app.bundleURL?.standardizedFileURL else { return }
-            self.runningAppsByURL[url] = app
+        runningApps.onLaunch = { [weak self] url, app in
+            guard let self else { return }
             if app.activationPolicy == .regular, !self.applications.contains(where: { $0.url == url }) {
                 self.refreshApplications(force: true)
             } else if self.panel.isVisible, !self.showingClipboard {
                 self.refreshRunningIndicators()
             }
         }
-        let terminateObserver = center.addObserver(
-            forName: NSWorkspace.didTerminateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self else { return }
-            self.syncRunningApplications()
-            if self.panel.isVisible, !self.showingClipboard {
-                self.refreshRunningIndicators()
-            }
+        runningApps.onTerminate = { [weak self] in
+            guard let self, self.panel.isVisible, !self.showingClipboard else { return }
+            self.refreshRunningIndicators()
         }
-        workspaceObservers = [launchObserver, terminateObserver]
-    }
-
-    private func syncRunningApplications() {
-        var map: [URL: NSRunningApplication] = [:]
-        for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
-            guard let url = app.bundleURL?.standardizedFileURL else { continue }
-            map[url] = app
-        }
-        runningAppsByURL = map
+        runningApps.start()
+        refreshApplications(force: true)
     }
 
     private func refreshRunningIndicators() {
@@ -227,48 +181,28 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     private func registerClipboardShortcut() -> Bool {
         guard clipboard.isEnabled, !shortcut.conflicts(with: .clipboard) else {
-            if let clipboardHotKey { UnregisterEventHotKey(clipboardHotKey) }
-            clipboardHotKey = nil
+            hotKeys.unregisterClipboard()
             return false
         }
-        if clipboardHotKey != nil { return true }
-        guard eventHandler != nil else { return false }
-        let shortcut = LauncherShortcut.clipboard
-        return RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers,
-                                   EventHotKeyID(signature: 0x514C4E43, id: 3),
-                                   GetApplicationEventTarget(), 0, &clipboardHotKey) == noErr
-    }
-
-    private func registerShortcut(_ candidate: LauncherShortcut) -> Bool {
-        guard eventHandler != nil else { return false }
-        let nextID = hotKeyID == 1 ? UInt32(2) : UInt32(1)
-        var replacement: EventHotKeyRef?
-        let status = RegisterEventHotKey(candidate.keyCode, candidate.modifiers,
-                                         EventHotKeyID(signature: 0x514C4E43, id: nextID),
-                                         GetApplicationEventTarget(), 0, &replacement)
-        guard status == noErr, let replacement else { return false }
-        if let hotKey { UnregisterEventHotKey(hotKey) }
-        hotKey = replacement
-        hotKeyID = nextID
-        return true
+        return hotKeys.registerClipboard(.clipboard)
     }
 
     private func setShortcut(_ candidate: LauncherShortcut) -> Bool {
         if clipboard.isEnabled, candidate.conflicts(with: .clipboard) { return false }
-        if hotKey != nil, candidate.conflicts(with: shortcut) { return true }
-        guard let data = try? JSONEncoder().encode(candidate), registerShortcut(candidate) else { return false }
+        if hotKeys.isMainRegistered, candidate.conflicts(with: shortcut) { return true }
+        guard let data = try? JSONEncoder().encode(candidate), hotKeys.registerMain(candidate) else { return false }
         shortcut = candidate
         UserDefaults.standard.set(data, forKey: "launcherShortcut")
         return true
     }
 
-    @objc private func showSettings() {
+    @objc func showSettings() {
         dismiss()
         // Let the nonactivating launcher release keyboard focus before raising Settings.
         DispatchQueue.main.async {
             self.settingsLoaded = true
-            self.settings.show(shortcut: self.shortcut, isRegistered: self.hotKey != nil,
-                               appearance: self.appearance, clipboardShortcutRegistered: self.clipboardHotKey != nil)
+            self.settings.show(shortcut: self.shortcut, isRegistered: self.hotKeys.isMainRegistered,
+                               appearance: self.appearance, clipboardShortcutRegistered: self.hotKeys.isClipboardRegistered)
         }
     }
 
@@ -278,411 +212,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        let center = NSWorkspace.shared.notificationCenter
-        for observer in workspaceObservers { center.removeObserver(observer) }
-        workspaceObservers.removeAll()
-        if let hotKey { UnregisterEventHotKey(hotKey) }
-        if let clipboardHotKey { UnregisterEventHotKey(clipboardHotKey) }
+        runningApps.stop()
+        hotKeys.unregisterAll()
         clipboard.stop()
-        if let eventHandler { RemoveEventHandler(eventHandler) }
-    }
-
-    private func configurePanel() {
-        panel.handleKey = { [weak self] event in self?.handlePanelKey(event) ?? false }
-        panel.title = "Psst"
-        panel.isReleasedWhenClosed = false
-        panel.level = .floating
-        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        panel.animationBehavior = .none
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.delegate = self
-        panel.isMovable = true
-
-        let backdrop = NSVisualEffectView()
-        backdrop.material = .popover
-        backdrop.blendingMode = .behindWindow
-        backdrop.state = .active
-        backdrop.wantsLayer = true
-        backdrop.layer?.cornerCurve = .continuous
-        backdrop.layer?.masksToBounds = true
-        panel.contentView = backdrop
-
-        surface.translatesAutoresizingMaskIntoConstraints = false
-        backdrop.addSubview(surface)
-        NSLayoutConstraint.activate([
-            surface.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor),
-            surface.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
-            surface.topAnchor.constraint(equalTo: backdrop.topAnchor),
-            surface.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor)
-        ])
-
-        // Top unified search bar
-        searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-        searchIcon.translatesAutoresizingMaskIntoConstraints = false
-
-        search.placeholderString = "Search apps…"
-        search.setAccessibilityLabel("Search apps")
-        search.delegate = self
-        search.isBezeled = false
-        search.isBordered = false
-        search.drawsBackground = false
-        search.focusRingType = .none
-        search.lineBreakMode = .byTruncatingTail
-        search.translatesAutoresizingMaskIntoConstraints = false
-
-        clearButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Clear search")
-        clearButton.isBordered = false
-        clearButton.target = self
-        clearButton.action = #selector(clearSearch)
-        clearButton.setAccessibilityLabel("Clear search")
-        clearButton.translatesAutoresizingMaskIntoConstraints = false
-        clearButton.isHidden = true
-
-        clipboardPill.target = self
-        clipboardPill.action = #selector(toggleClipboardFromPill)
-        clipboardPill.toolTip = "Clipboard History (\(LauncherShortcut.clipboard.displayName))"
-        clipboardPill.setAccessibilityLabel("Toggle Clipboard History")
-        clipboardPill.translatesAutoresizingMaskIntoConstraints = false
-
-        peekBadge.target = self
-        peekBadge.action = #selector(showSettings)
-        peekBadge.translatesAutoresizingMaskIntoConstraints = false
-
-        for view in [clearButton, clipboardPill, peekBadge] as [NSView] {
-            trailingSearchStack.addArrangedSubview(view)
-        }
-        trailingSearchStack.orientation = .horizontal
-        trailingSearchStack.alignment = .centerY
-        trailingSearchStack.spacing = 8
-        trailingSearchStack.translatesAutoresizingMaskIntoConstraints = false
-
-        searchHeader.translatesAutoresizingMaskIntoConstraints = false
-        searchHeader.addSubview(searchIcon)
-        searchHeader.addSubview(search)
-        searchHeader.addSubview(trailingSearchStack)
-        NSLayoutConstraint.activate([
-            headerHeight,
-            searchLeading,
-            searchIcon.centerYAnchor.constraint(equalTo: searchHeader.centerYAnchor),
-            searchIconWidth,
-            search.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 10),
-            search.trailingAnchor.constraint(equalTo: trailingSearchStack.leadingAnchor, constant: -10),
-            search.centerYAnchor.constraint(equalTo: searchHeader.centerYAnchor),
-            trailingSearchStack.centerYAnchor.constraint(equalTo: searchHeader.centerYAnchor),
-            searchTrailing,
-            clearButton.widthAnchor.constraint(equalToConstant: 20),
-            clearButton.heightAnchor.constraint(equalToConstant: 20),
-            peekWidth,
-            peekHeight
-        ])
-
-        // Quiet section header
-        sectionHeader.translatesAutoresizingMaskIntoConstraints = false
-        sectionLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
-        sectionLabel.translatesAutoresizingMaskIntoConstraints = false
-        sectionHeader.addSubview(sectionLabel)
-        NSLayoutConstraint.activate([
-            sectionHeight,
-            sectionLeading,
-            sectionLabel.bottomAnchor.constraint(equalTo: sectionHeader.bottomAnchor, constant: -2)
-        ])
-
-        // Results table
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("App"))
-        table.addTableColumn(column)
-        table.headerView = nil
-        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        table.intercellSpacing = .zero
-        table.style = .plain
-        table.backgroundColor = .clear
-        table.wantsLayer = true
-        table.setAccessibilityLabel("Applications")
-        table.dataSource = self
-        table.delegate = self
-        table.target = self
-        table.doubleAction = #selector(openSelection)
-        selectionPill.isHidden = true
-        table.addSubview(selectionPill, positioned: .below, relativeTo: nil)
-
-        scroll.documentView = table
-        scroll.scrollerStyle = .overlay
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-
-        emptyMessage.translatesAutoresizingMaskIntoConstraints = false
-        emptyMessage.font = .systemFont(ofSize: 13, weight: .medium)
-        resultArea.translatesAutoresizingMaskIntoConstraints = false
-        resultArea.addSubview(scroll)
-        resultArea.addSubview(emptyMessage)
-        NSLayoutConstraint.activate([
-            scrollLeading,
-            scrollTrailing,
-            scrollTop,
-            scrollBottom,
-            emptyMessage.centerXAnchor.constraint(equalTo: resultArea.centerXAnchor),
-            emptyMessage.centerYAnchor.constraint(equalTo: resultArea.centerYAnchor)
-        ])
-
-        // Sculpted footer bar with tactile keycaps
-        for label in [navigateLabel, closeLabel, clipboardHintLabel, statusMessage] {
-            label.font = .systemFont(ofSize: 11, weight: .medium)
-            label.lineBreakMode = .byTruncatingTail
-        }
-        statusMessage.isHidden = true
-
-        let navGroup = NSStackView(views: [navigateKey, navigateLabel])
-        navGroup.orientation = .horizontal
-        navGroup.alignment = .centerY
-        navGroup.spacing = 6
-
-        let closeGroup = NSStackView(views: [closeKey, closeLabel])
-        closeGroup.orientation = .horizontal
-        closeGroup.alignment = .centerY
-        closeGroup.spacing = 6
-
-        clipboardHintGroup.orientation = .horizontal
-        clipboardHintGroup.alignment = .centerY
-        clipboardHintGroup.spacing = 6
-        clipboardHintGroup.addArrangedSubview(clipboardKey)
-        clipboardHintGroup.addArrangedSubview(clipboardHintLabel)
-
-        hintStack.orientation = .horizontal
-        hintStack.alignment = .centerY
-        hintStack.spacing = 14
-        hintStack.addArrangedSubview(navGroup)
-        hintStack.addArrangedSubview(closeGroup)
-        hintStack.addArrangedSubview(clipboardHintGroup)
-        hintStack.addArrangedSubview(statusMessage)
-        hintStack.translatesAutoresizingMaskIntoConstraints = false
-
-        openTrigger.target = self
-        openTrigger.action = #selector(openSelection)
-        openTrigger.translatesAutoresizingMaskIntoConstraints = false
-
-        footer.translatesAutoresizingMaskIntoConstraints = false
-        footer.addSubview(hintStack)
-        footer.addSubview(openTrigger)
-        NSLayoutConstraint.activate([
-            footerHeight,
-            footerLeading,
-            hintStack.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
-            hintStack.trailingAnchor.constraint(lessThanOrEqualTo: openTrigger.leadingAnchor, constant: -14),
-            footerTrailing,
-            openTrigger.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
-        ])
-
-        for view in [searchHeader, headerDivider, sectionHeader, resultArea, footerDivider, footer] as [NSView] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            surface.addSubview(view)
-        }
-        NSLayoutConstraint.activate([
-            searchHeader.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
-            searchHeader.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
-            searchHeader.topAnchor.constraint(equalTo: surface.topAnchor),
-
-            headerDivider.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
-            headerDivider.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
-            headerDivider.topAnchor.constraint(equalTo: searchHeader.bottomAnchor),
-
-            sectionHeader.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
-            sectionHeader.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
-            sectionHeader.topAnchor.constraint(equalTo: headerDivider.bottomAnchor),
-
-            resultArea.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
-            resultArea.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
-            resultArea.topAnchor.constraint(equalTo: sectionHeader.bottomAnchor),
-
-            footerDivider.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
-            footerDivider.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
-            footerDivider.topAnchor.constraint(equalTo: resultArea.bottomAnchor),
-
-            footer.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
-            footer.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
-            footer.topAnchor.constraint(equalTo: footerDivider.bottomAnchor),
-            footer.bottomAnchor.constraint(equalTo: surface.bottomAnchor)
-        ])
-
-        icons.countLimit = 96
-        applyAppearance()
-    }
-
-    private func setAppearance(_ selection: LauncherAppearance) {
-        guard selection != appearance else { return }
-        let layoutChanged = selection.layout != appearance.layout
-        let themeChanged = selection.theme != appearance.theme
-        let slideChanged = selection.animateSelection != appearance.animateSelection
-        appearance = selection
-        selection.save(to: .standard)
-        applyAppearance()
-        if settingsLoaded, settings.isVisible, !panel.isVisible {
-            showSettingsPreview()
-            return
-        }
-        if panel.isVisible {
-            if layoutChanged {
-                updateResults()
-                if previewingFromSettings { positionPreviewNextToSettings() }
-            } else if themeChanged || slideChanged {
-                let selected = table.selectedRow
-                suppressNextSelectionSlide = true
-                table.reloadData()
-                if results.indices.contains(selected) {
-                    table.selectRowIndexes(IndexSet(integer: selected), byExtendingSelection: false)
-                }
-                syncSelectionPill(animated: false)
-            }
-        }
-    }
-
-    private func showSettingsPreview() {
-        previewingFromSettings = true
-        setClipboardMode(false)
-        updateResults()
-        positionPreviewNextToSettings()
-        panel.orderFront(nil)
-        panel.displayIfNeeded()
-        refreshApplications()
-    }
-
-    private func positionPreviewNextToSettings() {
-        guard settingsLoaded, let area = (settings.windowScreen ?? NSScreen.main)?.visibleFrame else { return }
-        let sFrame = settings.windowFrame
-        let size = panel.frame.size
-        let gap: CGFloat = 18
-        var x = sFrame.minX - size.width - gap
-        if x < area.minX + 12 {
-            x = min(area.maxX - size.width - 12, sFrame.maxX + gap)
-        }
-        x = max(area.minX + 12, x)
-        let y = max(area.minY + 12, min(sFrame.maxY - size.height, area.maxY - size.height - 12))
-        panel.lastDragOrigin = nil
-        panel.setFrameOrigin(NSPoint(x: x, y: y))
-    }
-
-    private func endSettingsPreview() {
-        guard previewingFromSettings else { return }
-        previewingFromSettings = false
-        panel.orderOut(nil)
-    }
-
-    private func applyAppearance() {
-        needsTableReload = true
-        resultsWarmForEmptyAppMode = false
-        let layout = appearance.layout
-        let theme = appearance.theme
-        let palette = theme.palette
-        let compact = layout == .compact
-
-        panel.appearance = theme.appearance
-        panel.contentView?.layer?.cornerRadius = layout.cornerRadius
-
-        surface.theme = theme
-        surface.opacity = appearance.opacity
-        surface.cornerRadius = layout.cornerRadius
-
-        headerHeight.constant = layout.searchHeight
-        sectionHeight.constant = layout.sectionHeight
-        sectionHeader.isHidden = compact
-        footerHeight.constant = layout.footerHeight
-
-        searchLeading.constant = compact ? 14 : 18
-        searchTrailing.constant = compact ? 12 : 16
-        searchIconWidth.constant = compact ? 16 : 20
-        searchIcon.symbolConfiguration = .init(pointSize: compact ? 14 : 17, weight: .medium)
-        searchIcon.contentTintColor = palette.subtext
-        peekWidth.constant = compact ? 19 : 22
-        peekHeight.constant = compact ? 19 : 22
-
-        search.font = .systemFont(ofSize: compact ? 16 : 21, weight: .regular)
-        search.textColor = palette.text
-        updateSearchPlaceholder()
-        applyFieldEditorCaretColor()
-
-        clearButton.contentTintColor = palette.muted
-        clipboardPill.theme = theme
-        peekBadge.theme = theme
-        headerDivider.theme = theme
-        footerDivider.theme = theme
-        footer.theme = theme
-        footer.opacity = appearance.opacity
-
-        scrollLeading.constant = layout.horizontalInset
-        scrollTrailing.constant = layout.horizontalInset
-        scrollTop.constant = layout.listTopPadding
-        scrollBottom.constant = layout.listBottomPadding
-        sectionLeading.constant = compact ? 14 : 18
-        footerLeading.constant = compact ? 12 : 16
-        footerTrailing.constant = compact ? 12 : 16
-
-        emptyMessage.textColor = palette.subtext
-        statusMessage.textColor = palette.subtext
-        for label in [navigateLabel, closeLabel, clipboardHintLabel] {
-            label.textColor = palette.subtext
-        }
-        for keycap in [navigateKey, closeKey, clipboardKey] {
-            keycap.theme = theme
-            keycap.fontSize = compact ? 10 : 10.5
-        }
-        openTrigger.theme = theme
-        openTrigger.isCompact = compact
-        selectionPill.theme = theme
-        table.rowHeight = layout.rowHeight
-
-        updateSectionHeaderText()
-        updateClipboardChromeVisibility()
-    }
-
-    private func updateSearchPlaceholder() {
-        let prompt = showingClipboard ? "Search clipboard history…" : "Search apps…"
-        let font = NSFont.systemFont(ofSize: appearance.layout == .compact ? 16 : 21, weight: .regular)
-        search.placeholderAttributedString = NSAttributedString(
-            string: prompt,
-            attributes: [.foregroundColor: appearance.theme.palette.muted.withAlphaComponent(0.75), .font: font]
-        )
-        search.setAccessibilityLabel(prompt)
-    }
-
-    private func applyFieldEditorCaretColor() {
-        if let editor = search.currentEditor() as? NSTextView {
-            editor.insertionPointColor = appearance.theme.palette.accent
-        }
-    }
-
-    private func updateClipboardChromeVisibility() {
-        let enabled = clipboard.isEnabled
-        clipboardPill.isHidden = !enabled
-        clipboardPill.isActive = showingClipboard
-        clipboardHintGroup.isHidden = !enabled || showingClipboard || appearance.layout == .compact
-    }
-
-    private func updateSectionHeaderText() {
-        let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title: String
-        if showingClipboard {
-            title = "CLIPBOARD HISTORY"
-        } else if !query.isEmpty {
-            title = "RESULTS"
-        } else if !history.isEmpty {
-            title = "RECENT"
-        } else {
-            title = "APPLICATIONS"
-        }
-        sectionLabel.attributedStringValue = NSAttributedString(
-            string: title,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
-                .foregroundColor: appearance.theme.palette.muted.withAlphaComponent(0.85),
-                .kern: 0.9
-            ]
-        )
     }
 
     @objc private func toggleFromMenu() { toggle(receivedAt: GetCurrentEventTime()) }
 
-    @objc private func toggleClipboardFromPill() {
+    @objc func toggleClipboardFromPill() {
         guard clipboard.isEnabled else { showSettings(); return }
         if showingClipboard {
             setClipboardMode(false)
@@ -768,7 +305,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         toggle(receivedAt: GetCurrentEventTime(), clipboardMode: true)
     }
 
-    private func setClipboardMode(_ enabled: Bool) {
+    func setClipboardMode(_ enabled: Bool) {
         showingClipboard = enabled
         updateSearchPlaceholder()
         search.stringValue = ""
@@ -785,7 +322,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         UInt16(kVK_ANSI_4), UInt16(kVK_ANSI_5), UInt16(kVK_ANSI_6)
     ]
 
-    private func handlePanelKey(_ event: NSEvent) -> Bool {
+    func handlePanelKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers.isEmpty, event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter) {
             openSelection()
@@ -836,7 +373,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         scheduleOffscreenPrepare()
     }
 
-    private func dismiss() {
+    func dismiss() {
         previewingFromSettings = false
         panel.orderOut(nil)
         scheduleOffscreenPrepare()
@@ -856,7 +393,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
-    private func refreshApplications(force: Bool = false) {
+    func refreshApplications(force: Bool = false) {
         guard !refreshing else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard force || now - lastApplicationRefresh >= Self.applicationRefreshInterval else { return }
@@ -877,7 +414,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func controlTextDidBeginEditing(_ obj: Notification) { applyFieldEditorCaretColor() }
     func controlTextDidChange(_ notification: Notification) { updateResults() }
 
-    @objc private func clearSearch() {
+    @objc func clearSearch() {
         search.stringValue = ""
         panel.makeFirstResponder(search)
         applyFieldEditorCaretColor()
@@ -911,7 +448,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         updateClipboardChromeVisibility()
     }
 
-    private func updateResults() {
+    func updateResults() {
         clearButton.isHidden = search.stringValue.isEmpty
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let selected = showingClipboard && results.indices.contains(table.selectedRow) ? results[table.selectedRow] : nil
@@ -970,7 +507,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         appearance.animateSelection && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
-    private func syncSelectionPill(animated: Bool) {
+    func syncSelectionPill(animated: Bool) {
         guard shouldUseFloatingSelection, results.indices.contains(table.selectedRow) else {
             selectionPill.isHidden = true
             return
@@ -1012,8 +549,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private func runningApplication(for app: Application) -> NSRunningApplication? {
-        guard let running = runningAppsByURL[app.url], !running.isTerminated else { return nil }
-        return running
+        runningApps.application(for: app.url)
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -1093,7 +629,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         return true
     }
 
-    @objc private func openSelection() {
+    @objc func openSelection() {
         guard !opening, results.indices.contains(table.selectedRow) else { return }
         let selected: Application
         switch results[table.selectedRow] {
