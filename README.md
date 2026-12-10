@@ -66,17 +66,19 @@ open build/Psst.app
 
 ### Self-checks & Profiling
 
+Test harnesses live in `Tests/SelfCheck.swift` and are excluded from the `Psst.app` release binary.
+
 ```sh
-# Core search, ranking, and System Settings self-check
-build/Psst.app/Contents/MacOS/Psst --self-check
+# Run all checks (search/ranking, Settings a11y, < 1 ms 200-app benchmark, clipboard privacy)
+./test.sh
 
-# Settings window & accessibility self-check
-build/Psst.app/Contents/MacOS/Psst --settings-self-check
+# Or run a single check
+./test.sh --self-check
+./test.sh --settings-self-check
+./test.sh --benchmark-search
+./test.sh --clipboard-self-check
 
-# Clipboard privacy & history self-check
-build/Psst.app/Contents/MacOS/Psst --clipboard-self-check
-
-# Measure hotkey-to-focused-search latency
+# Measure hotkey-to-focused-search latency on the release app
 build/Psst.app/Contents/MacOS/Psst --measure
 ```
 
