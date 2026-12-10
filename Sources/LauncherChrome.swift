@@ -580,3 +580,79 @@ final class ThemeSegmentedControl: NSControl {
         }
     }
 }
+
+final class SelectionPillView: NSView {
+    var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func move(to targetFrame: NSRect, animated: Bool) {
+        guard let layer else {
+            frame = targetFrame
+            isHidden = false
+            return
+        }
+        let shouldAnimate = animated && !isHidden && frame.size == targetFrame.size
+        let currentPos = layer.presentation()?.position ?? layer.position
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        isHidden = false
+        frame = targetFrame
+        let targetPos = layer.position
+        CATransaction.commit()
+
+        if shouldAnimate, hypot(targetPos.x - currentPos.x, targetPos.y - currentPos.y) > 0.5 {
+            let spring = CASpringAnimation(keyPath: "position")
+            spring.mass = 1.0
+            spring.stiffness = 620
+            spring.damping = 49.8 // Critically damped (2 * sqrt(620)) — crisp slide, zero overshoot
+            spring.fromValue = NSValue(point: currentPos)
+            spring.toValue = NSValue(point: targetPos)
+            spring.duration = spring.settlingDuration
+            layer.add(spring, forKey: "selectionSlide")
+        } else {
+            layer.removeAnimation(forKey: "selectionSlide")
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let radius: CGFloat = bounds.height < 36 ? 9 : 12
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+
+        let fillAlpha: CGFloat
+        if contrast {
+            fillAlpha = isLight ? 0.30 : 0.36
+        } else {
+            fillAlpha = isLight ? 0.14 : 0.20
+        }
+        palette.accent.withAlphaComponent(fillAlpha).setFill()
+        path.fill()
+
+        if !isLight {
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            let sheen = NSGradient(starting: NSColor.white.withAlphaComponent(0.08),
+                                   ending: NSColor.white.withAlphaComponent(0.0))
+            sheen?.draw(in: NSRect(x: rect.minX, y: rect.midY,
+                                   width: rect.width, height: rect.height / 2), angle: -90)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        let borderAlpha: CGFloat = contrast ? 0.65 : (isLight ? 0.36 : 0.42)
+        palette.accent.withAlphaComponent(borderAlpha).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+}

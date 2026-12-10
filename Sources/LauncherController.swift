@@ -20,6 +20,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let resultArea = NSView()
     private let scroll = NSScrollView()
     private let table = NSTableView()
+    private let selectionPill = SelectionPillView()
+    private var suppressNextSelectionSlide = true
     private let emptyMessage = NSTextField(labelWithString: "")
     private let footerDivider = HairlineView()
     private let footer = FooterWashView()
@@ -334,11 +336,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         table.intercellSpacing = .zero
         table.style = .plain
         table.backgroundColor = .clear
+        table.wantsLayer = true
         table.setAccessibilityLabel("Applications")
         table.dataSource = self
         table.delegate = self
         table.target = self
         table.doubleAction = #selector(openSelection)
+        selectionPill.isHidden = true
+        table.addSubview(selectionPill, positioned: .below, relativeTo: nil)
 
         scroll.documentView = table
         scroll.scrollerStyle = .overlay
@@ -447,6 +452,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         guard selection != appearance else { return }
         let layoutChanged = selection.layout != appearance.layout
         let themeChanged = selection.theme != appearance.theme
+        let slideChanged = selection.animateSelection != appearance.animateSelection
         appearance = selection
         selection.save(to: .standard)
         applyAppearance()
@@ -458,12 +464,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             if layoutChanged {
                 updateResults()
                 if previewingFromSettings { positionPreviewNextToSettings() }
-            } else if themeChanged {
+            } else if themeChanged || slideChanged {
                 let selected = table.selectedRow
+                suppressNextSelectionSlide = true
                 table.reloadData()
                 if results.indices.contains(selected) {
                     table.selectRowIndexes(IndexSet(integer: selected), byExtendingSelection: false)
                 }
+                syncSelectionPill(animated: false)
             }
         }
     }
@@ -557,6 +565,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
         openTrigger.theme = theme
         openTrigger.isCompact = compact
+        selectionPill.theme = theme
         table.rowHeight = layout.rowHeight
 
         updateSectionHeaderText()
@@ -838,15 +847,40 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                     return false
                 } ?? 0
             }
+            suppressNextSelectionSlide = true
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             table.scrollRowToVisible(row)
         }
+        syncSelectionPill(animated: false)
         updateSelectionAction()
+    }
+
+    private var shouldUseFloatingSelection: Bool {
+        appearance.animateSelection && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    private func syncSelectionPill(animated: Bool) {
+        guard shouldUseFloatingSelection, results.indices.contains(table.selectedRow) else {
+            selectionPill.isHidden = true
+            return
+        }
+        if table.subviews.first !== selectionPill {
+            table.addSubview(selectionPill, positioned: .below, relativeTo: nil)
+        }
+        let target = table.rect(ofRow: table.selectedRow).insetBy(dx: 0, dy: 2)
+        guard !target.isEmpty else {
+            selectionPill.isHidden = true
+            return
+        }
+        selectionPill.move(to: target, animated: animated)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { results.count }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        let shouldAnimate = !suppressNextSelectionSlide && panel.isVisible
+        suppressNextSelectionSlide = false
+        syncSelectionPill(animated: shouldAnimate)
         updateSelectionAction()
     }
 
@@ -875,6 +909,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let view = LauncherResultRow()
         view.theme = appearance.theme
+        view.usesFloatingSelection = shouldUseFloatingSelection
         return view
     }
 

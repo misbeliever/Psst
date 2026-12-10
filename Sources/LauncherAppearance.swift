@@ -160,11 +160,14 @@ struct LauncherAppearance: Equatable {
     var theme: LauncherTheme
     var layout: LauncherLayout
     var opacity: Double
+    var animateSelection: Bool
 
-    init(theme: LauncherTheme, layout: LauncherLayout, opacity: Double = Self.defaultOpacity) {
+    init(theme: LauncherTheme, layout: LauncherLayout, opacity: Double = Self.defaultOpacity,
+         animateSelection: Bool = true) {
         self.theme = theme
         self.layout = layout
         self.opacity = Self.clampOpacity(opacity)
+        self.animateSelection = animateSelection
     }
 
     init(defaults: UserDefaults) {
@@ -174,6 +177,11 @@ struct LauncherAppearance: Equatable {
             opacity = Self.clampOpacity(defaults.double(forKey: "launcherOpacity"))
         } else {
             opacity = Self.defaultOpacity
+        }
+        if defaults.object(forKey: "launcherAnimateSelection") != nil {
+            animateSelection = defaults.bool(forKey: "launcherAnimateSelection")
+        } else {
+            animateSelection = true
         }
     }
 
@@ -191,5 +199,6 @@ struct LauncherAppearance: Equatable {
         defaults.set(theme.rawValue, forKey: "launcherTheme")
         defaults.set(layout.rawValue, forKey: "launcherLayout")
         defaults.set(opacity, forKey: "launcherOpacity")
+        defaults.set(animateSelection, forKey: "launcherAnimateSelection")
     }
 }

@@ -885,6 +885,7 @@ final class LauncherResultCell: NSTableCellView {
 
 final class LauncherResultRow: NSTableRowView {
     var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
+    var usesFloatingSelection = true { didSet { if oldValue != usesFloatingSelection { needsDisplay = true } } }
     private var isHovered = false { didSet { if oldValue != isHovered { needsDisplay = true } } }
     private var isPressed = false { didSet { if oldValue != isPressed { needsDisplay = true } } }
 
@@ -928,6 +929,14 @@ final class LauncherResultRow: NSTableRowView {
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
+        if usesFloatingSelection {
+            guard isPressed else { return }
+            let selection = bounds.insetBy(dx: 0.5, dy: 2)
+            let radius: CGFloat = bounds.height < 40 ? 9 : 12
+            theme.palette.accent.withAlphaComponent(0.08).setFill()
+            NSBezierPath(roundedRect: selection, xRadius: radius, yRadius: radius).fill()
+            return
+        }
         let palette = theme.palette
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast

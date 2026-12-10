@@ -120,7 +120,7 @@ if CommandLine.arguments.contains("--clipboard-self-check") {
     let customSuite = "psst.appearance.test.\(UUID().uuidString)"
     let customDefaults = UserDefaults(suiteName: customSuite)!
     defer { customDefaults.removePersistentDomain(forName: customSuite) }
-    let savedAppearance = LauncherAppearance(theme: .mocha, layout: .compact, opacity: 0.40)
+    let savedAppearance = LauncherAppearance(theme: .mocha, layout: .compact, opacity: 0.40, animateSelection: false)
     savedAppearance.save(to: customDefaults)
     precondition(LauncherAppearance(defaults: customDefaults) == savedAppearance)
     precondition(savedAppearance.settingsOpacity > savedAppearance.opacity)

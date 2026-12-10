@@ -282,6 +282,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let clearGlyph = NSImageView()
     private let solidGlyph = NSImageView()
     private let opacityValueLabel = NSTextField(labelWithString: "55%")
+    private let selectionSlideSwitch = ThemeSwitch()
 
     private let shortcutKeysStack = NSStackView()
     private let recordButton = NSButton(title: "Change…", target: nil, action: nil)
@@ -408,7 +409,13 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         opacityControls.spacing = 8
         let opacityRow = makeCardRow(left: opacityLabel, right: opacityControls)
 
-        populateCard(appearanceCard, rows: [themeRow, modeRow, opacityRow])
+        let slideLabel = makePrimaryLabel("Selection slide")
+        selectionSlideSwitch.target = self
+        selectionSlideSwitch.action = #selector(changeSelectionSlide)
+        selectionSlideSwitch.setAccessibilityLabel("Selection slide")
+        let slideRow = makeCardRow(left: slideLabel, right: selectionSlideSwitch)
+
+        populateCard(appearanceCard, rows: [themeRow, modeRow, opacityRow, slideRow])
 
         // 3. Shortcuts card
         let shortcutLabel = makePrimaryLabel("Global shortcut")
@@ -589,6 +596,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         layoutControl.selectedSegment = LauncherLayout.allCases.firstIndex(of: appearance.layout) ?? 0
         opacitySlider.doubleValue = appearance.opacity
         opacityValueLabel.stringValue = "\(Int((appearance.opacity * 100).rounded()))%"
+        selectionSlideSwitch.isOn = appearance.animateSelection
         applyTheme(appearance)
         self.shortcut = shortcut
         self.isRegistered = isRegistered
@@ -607,6 +615,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         layoutControl.isWindowActive = active
         opacitySliderCell.isWindowActive = active
         opacitySlider.needsDisplay = true
+        selectionSlideSwitch.isWindowActive = active
         loginSwitch.isWindowActive = active
         clipboardSwitch.isWindowActive = active
     }
@@ -630,6 +639,11 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         currentAppearance.opacity = LauncherAppearance.clampOpacity(rounded)
         opacityValueLabel.stringValue = "\(Int((currentAppearance.opacity * 100).rounded()))%"
         surface.opacity = currentAppearance.settingsOpacity
+        updateAppearance(currentAppearance)
+    }
+
+    @objc private func changeSelectionSlide() {
+        currentAppearance.animateSelection = selectionSlideSwitch.isOn
         updateAppearance(currentAppearance)
     }
 
@@ -725,6 +739,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
             swatch.isChosen = swatch.themeOption == theme
         }
         layoutControl.theme = theme
+        selectionSlideSwitch.theme = theme
         loginSwitch.theme = theme
         clipboardSwitch.theme = theme
         clearGlyph.contentTintColor = palette.muted
