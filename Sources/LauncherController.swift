@@ -55,7 +55,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     var appearance = LauncherAppearance(defaults: .standard)
     let icons = NSCache<NSURL, NSImage>()
     var paneIcons: [String: NSImage] = [:]
-    let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     var applications: [Application] = []
     var results: [LauncherResult] = []
     var renderedQuery: String?
@@ -403,12 +403,16 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             let applications = Application.installed()
             DispatchQueue.main.async {
                 self.refreshing = false
-                guard applications != self.applications else { return }
-                self.applications = applications
-                self.resultsWarmForEmptyAppMode = false
-                self.updateResults()
+                self.applyApplicationRefresh(applications)
             }
         }
+    }
+
+    func applyApplicationRefresh(_ applications: [Application]) {
+        guard applications != self.applications else { return }
+        self.applications = applications
+        resultsWarmForEmptyAppMode = false
+        updateResults(preservingSelection: true)
     }
 
     func controlTextDidBeginEditing(_ obj: Notification) { applyFieldEditorCaretColor() }
@@ -448,10 +452,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         updateClipboardChromeVisibility()
     }
 
-    func updateResults() {
+    func updateResults(preservingSelection: Bool = false) {
         clearButton.isHidden = search.stringValue.isEmpty
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let selected = showingClipboard && results.indices.contains(table.selectedRow) ? results[table.selectedRow] : nil
+        let keepSelection = showingClipboard || (preservingSelection && query == renderedQuery && !renderedClipboardMode)
+        let selected = keepSelection && results.indices.contains(table.selectedRow) ? results[table.selectedRow] : nil
         let nextResults: [LauncherResult]
         if showingClipboard {
             nextResults = clipboard.entries.filter { query.isEmpty || $0.localizedStandardContains(query) }
@@ -488,13 +493,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             if panel.isVisible { panel.invalidateShadow() }
         }
         if !results.isEmpty {
-            var row = 0
-            if case let .clipboardEntry(text)? = selected {
-                row = results.firstIndex {
-                    if case let .clipboardEntry(entry) = $0 { return entry == text }
-                    return false
-                } ?? 0
-            }
+            let row = selected.flatMap { selection in
+                results.firstIndex { $0.hasSameIdentity(as: selection) }
+            } ?? 0
             suppressNextSelectionSlide = true
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             table.scrollRowToVisible(row)

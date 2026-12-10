@@ -40,6 +40,35 @@ private func checkSettingsActivation() {
     precondition(layout.selectedSegment == 1 && probe.count == 3)
 }
 
+private func checkApplicationRefreshSelection() {
+    _ = NSApplication.shared
+    let launcher = Launcher()
+    launcher.configurePanel()
+    launcher.history = LauncherHistory()
+    let terminal = Application(name: "Terminal", url: URL(fileURLWithPath: "/Terminal.app"))
+    let editor = Application(name: "Terminal Editor", url: URL(fileURLWithPath: "/Terminal Editor.app"))
+    let exactMatch = Application(name: "Term", url: URL(fileURLWithPath: "/Term.app"))
+    let renamedTerminal = Application(name: "My Terminal", url: terminal.url)
+
+    launcher.applications = [editor, terminal]
+    launcher.search.stringValue = "term"
+    launcher.updateResults()
+    launcher.table.selectRowIndexes(IndexSet(integer: launcher.results.firstIndex(of: .application(terminal))!),
+                                    byExtendingSelection: false)
+    launcher.applyApplicationRefresh([exactMatch, editor, renamedTerminal])
+    precondition(launcher.table.selectedRow == launcher.results.firstIndex(of: .application(renamedTerminal)),
+                 "App refresh must preserve the selected app even if it moves or its display name changes")
+
+    launcher.search.stringValue = "terminal"
+    launcher.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: launcher.search))
+    precondition(launcher.table.selectedRow == 0 && launcher.results.first == .application(editor))
+
+    launcher.table.selectRowIndexes(IndexSet(integer: launcher.results.firstIndex(of: .application(renamedTerminal))!),
+                                    byExtendingSelection: false)
+    launcher.applyApplicationRefresh([exactMatch, editor])
+    precondition(launcher.table.selectedRow == 0 && launcher.results.first == .application(editor))
+}
+
 
 @main
 enum PsstChecks {
@@ -223,7 +252,8 @@ enum PsstChecks {
             precondition(LauncherPanel.restoredOrigin(topLeft: NSPoint(x: -100, y: 200),
                                                      size: NSSize(width: 490, height: 406), in: display)
                          == NSPoint(x: -490, y: 50))
-            print("Search, history, shortcut, appearance, and window position checks passed")
+            checkApplicationRefreshSelection()
+            print("Search, history, shortcut, appearance, window position, and refresh selection checks passed")
         }
     }
 }

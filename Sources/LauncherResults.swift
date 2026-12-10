@@ -57,6 +57,11 @@ enum LauncherResult: Equatable {
         return app.url.path
     }
 
+    func hasSameIdentity(as other: Self) -> Bool {
+        if let appPath { return appPath == other.appPath }
+        return self == other
+    }
+
     static func search(_ query: String, applications: [Application], history: LauncherHistory = .init()) -> [Self] {
         if query.isEmpty {
             let recency = history.recencyByPath
