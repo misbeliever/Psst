@@ -56,22 +56,33 @@ struct LauncherShortcut: Codable, Equatable {
     }
 }
 
-private final class ThemeSwatchButton: NSControl {
+private final class ThemeSwatchButton: SettingsButton {
     let themeOption: LauncherTheme
     var activeTheme: LauncherTheme = .system { didSet { updateCaption(); needsDisplay = true } }
     var isWindowActive = true { didSet { if oldValue != isWindowActive { needsDisplay = true } } }
-    var isChosen = false { didSet { updateCaption(); needsDisplay = true } }
+    var isChosen: Bool {
+        get { state == .on }
+        set {
+            state = newValue ? .on : .off
+            updateCaption()
+        }
+    }
     private var hovered = false { didSet { needsDisplay = true } }
     private let caption = NSTextField(labelWithString: "")
 
     init(theme: LauncherTheme) {
         self.themeOption = theme
         super.init(frame: .zero)
+        setButtonType(.radio)
+        title = theme.title
+        focusRingType = .exterior
         caption.stringValue = theme.title
         caption.font = .systemFont(ofSize: 10.5, weight: .medium)
         caption.alignment = .center
         caption.translatesAutoresizingMaskIntoConstraints = false
+        caption.setAccessibilityElement(false)
         addSubview(caption)
+        setAccessibilityElement(true)
         setAccessibilityLabel("\(theme.title) theme")
         setAccessibilityRole(.radioButton)
 
@@ -101,10 +112,6 @@ private final class ThemeSwatchButton: NSControl {
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
-
-    override func mouseDown(with event: NSEvent) {
-        if let action { sendAction(action, to: target) }
-    }
 
     override func draw(_ dirtyRect: NSRect) {
         let swatchRect = NSRect(x: 5, y: 18, width: 40, height: 25)
@@ -325,6 +332,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.isMovableByWindowBackground = true
+        window.autorecalculatesKeyViewLoop = true
         window.delegate = self
 
         let backdrop = NSVisualEffectView()

@@ -380,44 +380,51 @@ final class FooterActionButton: NSControl {
     }
 }
 
-final class ThemeSwitch: NSControl {
+class SettingsButton: NSButton {
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.characters == " ", event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        if !event.isARepeat { performClick(nil) }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else { return false }
+        performClick(nil)
+        return true
+    }
+
+    override func accessibilityValue() -> Any? { state.rawValue }
+}
+
+final class ThemeSwitch: SettingsButton {
     var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
     var isWindowActive = true { didSet { if oldValue != isWindowActive { needsDisplay = true } } }
-    var isOn = false {
-        didSet {
-            setAccessibilityValue(isOn ? 1 : 0)
-            needsDisplay = true
-        }
+    var isOn: Bool {
+        get { state == .on }
+        set { state = newValue ? .on : .off }
     }
-    private var pressed = false { didSet { needsDisplay = true } }
 
     override var intrinsicContentSize: NSSize { NSSize(width: 38, height: 22) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        setButtonType(.switch)
+        title = ""
+        setAccessibilityElement(true)
         setAccessibilityRole(.checkBox)
-        setAccessibilityValue(0)
+        focusRingType = .exterior
     }
 
     required init?(coder: NSCoder) { nil }
-
-    override func mouseDown(with event: NSEvent) {
-        guard isEnabled else { return }
-        pressed = true
-        var inside = true
-        if let window {
-            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-                inside = bounds.contains(convert(next.locationInWindow, from: nil))
-                pressed = inside
-                if next.type == .leftMouseUp { break }
-            }
-        }
-        pressed = false
-        if inside {
-            isOn.toggle()
-            if let action { sendAction(action, to: target) }
-        }
-    }
 
     override func draw(_ dirtyRect: NSRect) {
         let palette = theme.palette
@@ -446,7 +453,7 @@ final class ThemeSwitch: NSControl {
 
         let inset: CGFloat = 2.5
         let knobHeight = bounds.height - inset * 2
-        let knobWidth = pressed ? knobHeight + 3 : knobHeight
+        let knobWidth = isHighlighted ? knobHeight + 3 : knobHeight
         let knobX = isOn ? (bounds.width - inset - knobWidth) : inset
         let knobRect = NSRect(x: knobX, y: inset, width: knobWidth, height: knobHeight)
         let knobPath = NSBezierPath(roundedRect: knobRect, xRadius: knobHeight / 2, yRadius: knobHeight / 2)
@@ -463,23 +470,42 @@ final class ThemeSwitch: NSControl {
     }
 }
 
-final class ThemeSegmentedControl: NSControl {
-    private let segments: [String]
+final class ThemeSegmentedControl: NSSegmentedControl {
     private var hoveredIndex: Int? { didSet { if oldValue != hoveredIndex { needsDisplay = true } } }
     private var pressedIndex: Int? { didSet { if oldValue != pressedIndex { needsDisplay = true } } }
     var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
     var isWindowActive = true { didSet { if oldValue != isWindowActive { needsDisplay = true } } }
-    var selectedSegment: Int = 0 { didSet { if oldValue != selectedSegment { needsDisplay = true } } }
-
-    override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(segments.count) * 84, height: 26) }
+    override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(segmentCount) * 84, height: 26) }
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override var focusRingMaskBounds: NSRect { bounds }
 
     init(labels: [String]) {
-        self.segments = labels
         super.init(frame: .zero)
-        setAccessibilityRole(.radioGroup)
+        segmentCount = labels.count
+        trackingMode = .selectOne
+        for (index, label) in labels.enumerated() {
+            setLabel(label, forSegment: index)
+            setWidth(84, forSegment: index)
+        }
+        focusRingType = .exterior
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              let character = event.charactersIgnoringModifiers?.unicodeScalars.first,
+              character.value == NSLeftArrowFunctionKey || character.value == NSRightArrowFunctionKey else {
+            super.keyDown(with: event)
+            return
+        }
+        let offset = character.value == NSLeftArrowFunctionKey ? -1 : 1
+        selectSegment(selectedSegment + offset)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -492,9 +518,9 @@ final class ThemeSegmentedControl: NSControl {
     }
 
     private func segmentIndex(at point: NSPoint) -> Int? {
-        guard bounds.contains(point), !segments.isEmpty else { return nil }
-        let width = bounds.width / CGFloat(segments.count)
-        return min(segments.count - 1, max(0, Int(point.x / width)))
+        guard bounds.contains(point), segmentCount > 0 else { return nil }
+        let width = bounds.width / CGFloat(segmentCount)
+        return min(segmentCount - 1, max(0, Int(point.x / width)))
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -515,14 +541,17 @@ final class ThemeSegmentedControl: NSControl {
             }
         }
         pressedIndex = nil
-        if let chosen = current, chosen != selectedSegment {
-            selectedSegment = chosen
-            if let action { sendAction(action, to: target) }
-        }
+        if let current { selectSegment(current) }
+    }
+
+    private func selectSegment(_ index: Int) {
+        guard isEnabled, (0..<segmentCount).contains(index), index != selectedSegment else { return }
+        selectedSegment = index
+        if let action { sendAction(action, to: target) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard !segments.isEmpty else { return }
+        guard segmentCount > 0 else { return }
         let palette = theme.palette
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
         let outer = bounds.insetBy(dx: 0.5, dy: 0.5)
@@ -540,9 +569,10 @@ final class ThemeSegmentedControl: NSControl {
         outerPath.lineWidth = 1
         outerPath.stroke()
 
-        let segWidth = bounds.width / CGFloat(segments.count)
+        let segWidth = bounds.width / CGFloat(segmentCount)
         let accent = theme.accentColor(windowActive: isWindowActive, appearance: effectiveAppearance)
-        for (index, title) in segments.enumerated() {
+        for index in 0..<segmentCount {
+            let title = label(forSegment: index) ?? ""
             let segRect = NSRect(x: CGFloat(index) * segWidth, y: 0, width: segWidth, height: bounds.height)
             let isSelected = index == selectedSegment
             if isSelected {

@@ -1,4 +1,44 @@
 import AppKit
+import Carbon.HIToolbox
+
+private final class SettingsActionProbe: NSObject {
+    private(set) var count = 0
+    @objc func activate(_ sender: NSControl) { count += 1 }
+}
+
+private func checkSettingsActivation() {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    let probe = SettingsActionProbe()
+    let toggle = ThemeSwitch()
+    let layout = ThemeSegmentedControl(labels: LauncherLayout.allCases.map(\.title))
+    for control in [toggle, layout] as [NSControl] {
+        window.contentView?.addSubview(control)
+        control.target = probe
+        control.action = #selector(SettingsActionProbe.activate(_:))
+        precondition(control.acceptsFirstResponder)
+    }
+
+    func key(_ characters: String, code: Int, repeatKey: Bool = false) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                         windowNumber: window.windowNumber, context: nil, characters: characters,
+                         charactersIgnoringModifiers: characters, isARepeat: repeatKey, keyCode: UInt16(code))!
+    }
+    toggle.keyDown(with: key(" ", code: kVK_Space))
+    toggle.keyDown(with: key(" ", code: kVK_Space, repeatKey: true))
+    precondition(toggle.isOn && probe.count == 1)
+    precondition(toggle.accessibilityPerformPress() && !toggle.isOn && probe.count == 2)
+    toggle.isEnabled = false
+    toggle.keyDown(with: key(" ", code: kVK_Space))
+    precondition(!toggle.accessibilityPerformPress() && !toggle.isOn && probe.count == 2)
+
+    layout.selectedSegment = 0
+    let rightArrow = key(String(UnicodeScalar(NSRightArrowFunctionKey)!), code: kVK_RightArrow)
+    layout.keyDown(with: rightArrow)
+    layout.keyDown(with: rightArrow)
+    precondition(layout.selectedSegment == 1 && probe.count == 3)
+}
 
 if CommandLine.arguments.contains("--clipboard-self-check") {
     let suite = "psst.clipboard.test.\(UUID().uuidString)"
@@ -41,6 +81,9 @@ if CommandLine.arguments.contains("--clipboard-self-check") {
     write("After opt-out")
     precondition(history.entries.isEmpty)
     print("Clipboard opt-in, capture, privacy markers, copy, persistence, and removal checks passed")
+} else if CommandLine.arguments.contains("--settings-self-check") {
+    checkSettingsActivation()
+    print("Settings keyboard and accessibility activation checks passed")
 } else if CommandLine.arguments.contains("--self-check") {
     let app = Application(name: "Café Notes", url: URL(fileURLWithPath: "/Café Notes.app"))
     let result = LauncherResult.application(app)
