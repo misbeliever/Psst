@@ -35,16 +35,11 @@ struct SystemSettingPane: Equatable {
             path.stroke()
 
             let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-            if let raw = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+                .applying(.init(paletteColors: [.white]))
+            if let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
                 .withSymbolConfiguration(config) {
-                let tinted = NSImage(size: raw.size)
-                tinted.lockFocus()
-                raw.draw(in: NSRect(origin: .zero, size: raw.size))
-                NSColor.white.set()
-                NSRect(origin: .zero, size: raw.size).fill(using: .sourceAtop)
-                tinted.unlockFocus()
-                let origin = NSPoint(x: rect.midX - raw.size.width / 2, y: rect.midY - raw.size.height / 2)
-                tinted.draw(at: origin, from: .zero, operation: .sourceOver, fraction: 1)
+                let origin = NSPoint(x: rect.midX - symbol.size.width / 2, y: rect.midY - symbol.size.height / 2)
+                symbol.draw(at: origin, from: .zero, operation: .sourceOver, fraction: 1)
             }
             return true
         }

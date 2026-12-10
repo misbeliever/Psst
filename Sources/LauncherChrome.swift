@@ -95,7 +95,7 @@ final class GlassCardView: NSView {
         let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
 
         let fill: NSColor = if theme == .system {
-            (isLight ? NSColor.white : NSColor.white).withAlphaComponent(isLight ? 0.52 : 0.06)
+            NSColor.white.withAlphaComponent(isLight ? 0.52 : 0.06)
         } else if isLight {
             palette.mantle.withAlphaComponent(0.74)
         } else {
