@@ -70,6 +70,30 @@ private final class ThemeSwatchButton: SettingsButton {
     private var hovered = false { didSet { needsDisplay = true } }
     private let caption = NSTextField(labelWithString: "")
 
+    // The swatch artwork is drawn from the bottom edge.
+    override var isFlipped: Bool { false }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, isEnabled, let superview else { return nil }
+        return bounds.contains(convert(point, from: superview)) ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        var inside = true
+        if let window {
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                inside = bounds.contains(convert(next.locationInWindow, from: nil))
+                if next.type == .leftMouseUp { break }
+            }
+        }
+        if inside, let action {
+            sendAction(action, to: target)
+        }
+    }
+
     init(theme: LauncherTheme) {
         self.themeOption = theme
         super.init(frame: .zero)

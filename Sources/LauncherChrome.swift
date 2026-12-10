@@ -382,7 +382,10 @@ final class FooterActionButton: NSControl {
 
 class SettingsButton: NSButton {
     override var acceptsFirstResponder: Bool { isEnabled }
+    override var mouseDownCanMoveWindow: Bool { false }
     override var focusRingMaskBounds: NSRect { bounds }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func drawFocusRingMask() {
         NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
@@ -477,7 +480,10 @@ final class ThemeSegmentedControl: NSSegmentedControl {
     var isWindowActive = true { didSet { if oldValue != isWindowActive { needsDisplay = true } } }
     override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(segmentCount) * 84, height: 26) }
     override var acceptsFirstResponder: Bool { isEnabled }
+    override var mouseDownCanMoveWindow: Bool { false }
     override var focusRingMaskBounds: NSRect { bounds }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     init(labels: [String]) {
         super.init(frame: .zero)
