@@ -61,6 +61,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private var renderedQuery: String?
     private var renderedClipboardMode = false
     private var needsTableReload = true
+    private var resultsWarmForEmptyAppMode = false
     private var runningAppsByURL: [URL: NSRunningApplication] = [:]
     private var workspaceObservers: [NSObjectProtocol] = []
     private var lastApplicationRefresh: TimeInterval = 0
@@ -569,6 +570,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     private func applyAppearance() {
         needsTableReload = true
+        resultsWarmForEmptyAppMode = false
         let layout = appearance.layout
         let theme = appearance.theme
         let palette = theme.palette
@@ -698,44 +700,50 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
         let t0 = measure ? GetCurrentEventTime() : 0
         previewingFromSettings = false
-        setClipboardMode(clipboardMode)
         panel.lastDragOrigin = nil
-        updateResults()
+        if !clipboardMode, resultsWarmForEmptyAppMode, !showingClipboard, search.stringValue.isEmpty, !needsTableReload {
+            if !results.isEmpty, table.selectedRow != 0 {
+                suppressNextSelectionSlide = true
+                table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                table.scrollRowToVisible(0)
+                syncSelectionPill(animated: false)
+                updateSelectionAction()
+            }
+        } else {
+            setClipboardMode(clipboardMode)
+            updateResults()
+        }
         let tResults = measure ? GetCurrentEventTime() : 0
         let screens = NSScreen.screens
         let savedPosition = UserDefaults.standard.array(forKey: positionKey) as? [Double]
+        var targetOrigin: NSPoint?
         if let savedPosition, savedPosition.count == 2, savedPosition.allSatisfy(\.isFinite),
            let screen = screens.first(where: {
                $0.frame.contains(NSPoint(x: savedPosition[0] + 1, y: savedPosition[1] - 1))
            }) {
             let topLeft = NSPoint(x: savedPosition[0], y: savedPosition[1])
-            panel.setFrameOrigin(LauncherPanel.restoredOrigin(topLeft: topLeft, size: panel.frame.size,
-                                                             in: screen.visibleFrame))
+            targetOrigin = LauncherPanel.restoredOrigin(topLeft: topLeft, size: panel.frame.size,
+                                                        in: screen.visibleFrame)
         } else if let screen = screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
             let area = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2,
-                                          y: max(area.minY, area.midY + 120 - panel.frame.height)))
+            targetOrigin = NSPoint(x: area.midX - panel.frame.width / 2,
+                                   y: max(area.minY, area.midY + 120 - panel.frame.height))
+        }
+        if let targetOrigin, panel.frame.origin != targetOrigin {
+            panel.setFrameOrigin(targetOrigin)
         }
         let tPos = measure ? GetCurrentEventTime() : 0
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
-        let animateEntrance = !measure && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if animateEntrance { panel.alphaValue = 0 }
-        panel.makeFirstResponder(search)
-        applyFieldEditorCaretColor()
+        panel.alphaValue = 1
+        if search.currentEditor() == nil || search.currentEditor() !== panel.firstResponder {
+            panel.makeFirstResponder(search)
+            applyFieldEditorCaretColor()
+        }
         let tFocus = measure ? GetCurrentEventTime() : 0
         panel.makeKeyAndOrderFront(nil)
         let tOrder = measure ? GetCurrentEventTime() : 0
         panel.displayIfNeeded()
         let tDisplay = measure ? GetCurrentEventTime() : 0
-        if animateEntrance {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.11
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1
-            }
-        } else {
-            panel.alphaValue = 1
-        }
         if measure {
             print(String(
                 format: "panel_ready_ms=%.2f dispatch_ms=%.2f results_ms=%.2f position_ms=%.2f order_ms=%.2f focus_ms=%.2f display_ms=%.2f key=%@ focused=%@",
@@ -837,9 +845,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private func scheduleOffscreenPrepare() {
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.panel.isVisible else { return }
-            if self.showingClipboard || !self.search.stringValue.isEmpty || self.needsTableReload {
+            if !self.resultsWarmForEmptyAppMode || self.showingClipboard || !self.search.stringValue.isEmpty || self.needsTableReload {
                 self.setClipboardMode(false)
                 self.updateResults()
+            }
+            if self.search.currentEditor() == nil || self.search.currentEditor() !== self.panel.firstResponder {
+                self.panel.makeFirstResponder(self.search)
+                self.applyFieldEditorCaretColor()
             }
         }
     }
@@ -856,6 +868,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                 self.refreshing = false
                 guard applications != self.applications else { return }
                 self.applications = applications
+                self.resultsWarmForEmptyAppMode = false
                 self.updateResults()
             }
         }
@@ -918,6 +931,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             needsTableReload = false
             table.reloadData()
         }
+        resultsWarmForEmptyAppMode = !showingClipboard && query.isEmpty && !needsTableReload
         updateSectionHeaderText()
         emptyMessage.stringValue = query.isEmpty ? "No apps found" : "No matching apps"
         if showingClipboard { emptyMessage.stringValue = query.isEmpty ? "Clipboard history is empty" : "No matching clips" }
@@ -1125,6 +1139,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     private func recordPick(_ app: Application, query: String) {
         history.record(app, for: query)
+        resultsWarmForEmptyAppMode = false
+        if !panel.isVisible { scheduleOffscreenPrepare() }
         if let data = try? JSONEncoder().encode(history) {
             UserDefaults.standard.set(data, forKey: Self.historyKey)
         }
