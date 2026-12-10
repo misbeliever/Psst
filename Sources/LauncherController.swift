@@ -58,7 +58,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var applications: [Application] = []
     private var results: [LauncherResult] = []
-    private var runningBundleURLs: Set<URL> = []
+    private var runningAppsByURL: [URL: NSRunningApplication] = [:]
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var lastApplicationRefresh: TimeInterval = 0
+    private static let applicationRefreshInterval: TimeInterval = 30
     private var hotKey: EventHotKeyRef?
     private var hotKeyID: UInt32 = 0
     private var shortcut = UserDefaults.standard.data(forKey: "launcherShortcut")
@@ -155,7 +158,58 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &eventHandler)
         if handlerStatus == noErr { _ = registerShortcut(shortcut) }
         _ = registerClipboardShortcut()
-        refreshApplications()
+        observeRunningApplications()
+        refreshApplications(force: true)
+    }
+
+    private func observeRunningApplications() {
+        syncRunningApplications()
+        let center = NSWorkspace.shared.notificationCenter
+        let launchObserver = center.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self,
+                  let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let url = app.bundleURL?.standardizedFileURL else { return }
+            self.runningAppsByURL[url] = app
+            if app.activationPolicy == .regular, !self.applications.contains(where: { $0.url == url }) {
+                self.refreshApplications(force: true)
+            } else if self.panel.isVisible, !self.showingClipboard {
+                self.refreshRunningIndicators()
+            }
+        }
+        let terminateObserver = center.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.syncRunningApplications()
+            if self.panel.isVisible, !self.showingClipboard {
+                self.refreshRunningIndicators()
+            }
+        }
+        workspaceObservers = [launchObserver, terminateObserver]
+    }
+
+    private func syncRunningApplications() {
+        var map: [URL: NSRunningApplication] = [:]
+        for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
+            guard let url = app.bundleURL?.standardizedFileURL else { continue }
+            map[url] = app
+        }
+        runningAppsByURL = map
+    }
+
+    private func refreshRunningIndicators() {
+        let visibleRows = table.rows(in: table.visibleRect)
+        if visibleRows.length > 0 {
+            table.reloadData(forRowIndexes: IndexSet(integersIn: visibleRows.location..<(visibleRows.location + visibleRows.length)),
+                             columnIndexes: IndexSet(integer: 0))
+        }
+        updateSelectionAction()
     }
 
     private func handleClipboardPreferenceChange() -> Bool {
@@ -220,6 +274,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers { center.removeObserver(observer) }
+        workspaceObservers.removeAll()
         if let hotKey { UnregisterEventHotKey(hotKey) }
         if let clipboardHotKey { UnregisterEventHotKey(clipboardHotKey) }
         clipboard.stop()
@@ -757,8 +814,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         panel.orderOut(nil)
     }
 
-    private func refreshApplications() {
+    private func refreshApplications(force: Bool = false) {
         guard !refreshing else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard force || now - lastApplicationRefresh >= Self.applicationRefreshInterval else { return }
+        lastApplicationRefresh = now
         refreshing = true
         DispatchQueue.global(qos: .userInitiated).async {
             let applications = Application.installed()
@@ -810,7 +870,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private func updateResults() {
-        runningBundleURLs = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.standardizedFileURL })
         clearButton.isHidden = search.stringValue.isEmpty
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let selected = showingClipboard && results.indices.contains(table.selectedRow) ? results[table.selectedRow] : nil
@@ -886,7 +945,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     private func actionTitle(for result: LauncherResult) -> String {
         switch result {
-        case let .application(app): runningBundleURLs.contains(app.url) ? "Switch" : "Open"
+        case let .application(app): runningApplication(for: app) != nil ? "Switch" : "Open"
         case .systemSetting, .settings, .clipboardHistory: "Open"
         case .clipboardEntry: "Copy"
         }
@@ -901,9 +960,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private func runningApplication(for app: Application) -> NSRunningApplication? {
-        NSWorkspace.shared.runningApplications.first {
-            $0.bundleURL?.standardizedFileURL == app.url
-        }
+        guard let running = runningAppsByURL[app.url], !running.isTerminated else { return nil }
+        return running
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -927,7 +985,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             let key = app.url as NSURL
             let icon = icons.object(forKey: key) ?? NSWorkspace.shared.icon(forFile: app.url.path)
             icons.setObject(icon, forKey: key)
-            let isRunning = runningBundleURLs.contains(app.url)
+            let isRunning = runningApplication(for: app) != nil
             cell.display(name: result.name, matchedIndices: matched, location: app.location, icon: icon,
                          tooltip: app.url.path, isRunning: isRunning, actionLabel: action,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
