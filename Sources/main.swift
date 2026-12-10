@@ -81,6 +81,36 @@ if CommandLine.arguments.contains("--clipboard-self-check") {
     write("After opt-out")
     precondition(history.entries.isEmpty)
     print("Clipboard opt-in, capture, privacy markers, copy, persistence, and removal checks passed")
+} else if CommandLine.arguments.contains("--benchmark-search") {
+    let installed = Application.installed()
+    var apps = installed
+    var suffix = 1
+    while apps.count < 200 {
+        let base = installed.isEmpty ? Application(name: "Sample App", url: URL(fileURLWithPath: "/Applications/Sample.app"))
+            : installed[suffix % installed.count]
+        apps.append(Application(name: "\(base.name) \(suffix)", url: URL(fileURLWithPath: "/Applications/App\(suffix).app")))
+        suffix += 1
+    }
+    let queries = ["", "s", "ss", "am", "sett", "trml", "displays", "dark mode", "xcode", "zzzzz"]
+    var history = LauncherHistory()
+    for app in apps.prefix(10) { history.record(app, for: "s") }
+    // Warm up
+    for query in queries { _ = LauncherResult.search(query, applications: apps, history: history) }
+    var samples: [Double] = []
+    let trials = 50
+    for _ in 0..<trials {
+        for query in queries {
+            let start = CFAbsoluteTimeGetCurrent()
+            _ = LauncherResult.search(query, applications: apps, history: history)
+            samples.append((CFAbsoluteTimeGetCurrent() - start) * 1_000)
+        }
+    }
+    samples.sort()
+    let median = samples[samples.count / 2]
+    let p95 = samples[Int(Double(samples.count - 1) * 0.95)]
+    let maxMs = samples.last ?? 0
+    print(String(format: "search_200_apps_ms median=%.3f p95=%.3f max=%.3f (n=%d, apps=%d)",
+                 median, p95, maxMs, samples.count, apps.count))
 } else if CommandLine.arguments.contains("--settings-self-check") {
     checkSettingsActivation()
     print("Settings keyboard and accessibility activation checks passed")

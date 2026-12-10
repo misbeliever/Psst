@@ -35,7 +35,7 @@ struct LauncherHistory: Codable {
     }
 }
 
-enum LauncherResult {
+enum LauncherResult: Equatable {
     case application(Application)
     case systemSetting(SystemSettingPane)
     case settings

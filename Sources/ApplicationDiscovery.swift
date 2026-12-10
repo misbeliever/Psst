@@ -1,6 +1,6 @@
 import AppKit
 
-struct Application {
+struct Application: Equatable {
     let name: String
     let url: URL
 

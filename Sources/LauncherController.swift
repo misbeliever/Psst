@@ -58,6 +58,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var applications: [Application] = []
     private var results: [LauncherResult] = []
+    private var renderedQuery: String?
+    private var renderedClipboardMode = false
+    private var needsTableReload = true
     private var runningAppsByURL: [URL: NSRunningApplication] = [:]
     private var workspaceObservers: [NSObjectProtocol] = []
     private var lastApplicationRefresh: TimeInterval = 0
@@ -565,6 +568,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private func applyAppearance() {
+        needsTableReload = true
         let layout = appearance.layout
         let theme = appearance.theme
         let palette = theme.palette
@@ -692,10 +696,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             else { setClipboardMode(clipboardMode) }
             return
         }
+        let t0 = measure ? GetCurrentEventTime() : 0
         previewingFromSettings = false
         setClipboardMode(clipboardMode)
         panel.lastDragOrigin = nil
         updateResults()
+        let tResults = measure ? GetCurrentEventTime() : 0
         let screens = NSScreen.screens
         let savedPosition = UserDefaults.standard.array(forKey: positionKey) as? [Double]
         if let savedPosition, savedPosition.count == 2, savedPosition.allSatisfy(\.isFinite),
@@ -710,13 +716,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2,
                                           y: max(area.minY, area.midY + 120 - panel.frame.height)))
         }
+        let tPos = measure ? GetCurrentEventTime() : 0
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         let animateEntrance = !measure && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if animateEntrance { panel.alphaValue = 0 }
-        panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(search)
         applyFieldEditorCaretColor()
+        let tFocus = measure ? GetCurrentEventTime() : 0
+        panel.makeKeyAndOrderFront(nil)
+        let tOrder = measure ? GetCurrentEventTime() : 0
         panel.displayIfNeeded()
+        let tDisplay = measure ? GetCurrentEventTime() : 0
         if animateEntrance {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.11
@@ -727,10 +737,18 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             panel.alphaValue = 1
         }
         if measure {
-            let elapsed = (GetCurrentEventTime() - receivedAt) * 1_000
-            print(String(format: "panel_ready_ms=%.2f key=%@ focused=%@", elapsed,
-                         panel.isKeyWindow ? "yes" : "no",
-                         search.currentEditor() != nil && search.currentEditor() === panel.firstResponder ? "yes" : "no"))
+            print(String(
+                format: "panel_ready_ms=%.2f dispatch_ms=%.2f results_ms=%.2f position_ms=%.2f order_ms=%.2f focus_ms=%.2f display_ms=%.2f key=%@ focused=%@",
+                (tDisplay - receivedAt) * 1_000,
+                (t0 - receivedAt) * 1_000,
+                (tResults - t0) * 1_000,
+                (tPos - tResults) * 1_000,
+                (tOrder - tFocus) * 1_000,
+                (tFocus - tPos) * 1_000,
+                (tDisplay - tOrder) * 1_000,
+                panel.isKeyWindow ? "yes" : "no",
+                search.currentEditor() != nil && search.currentEditor() === panel.firstResponder ? "yes" : "no"
+            ))
             fflush(stdout)
         }
         refreshApplications()
@@ -807,11 +825,23 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func windowDidResignKey(_ notification: Notification) {
         guard !previewingFromSettings else { return }
         panel.orderOut(nil)
+        scheduleOffscreenPrepare()
     }
 
     private func dismiss() {
         previewingFromSettings = false
         panel.orderOut(nil)
+        scheduleOffscreenPrepare()
+    }
+
+    private func scheduleOffscreenPrepare() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.panel.isVisible else { return }
+            if self.showingClipboard || !self.search.stringValue.isEmpty || self.needsTableReload {
+                self.setClipboardMode(false)
+                self.updateResults()
+            }
+        }
     }
 
     private func refreshApplications(force: Bool = false) {
@@ -824,10 +854,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             let applications = Application.installed()
             DispatchQueue.main.async {
                 self.refreshing = false
-                guard applications.map(\.url) != self.applications.map(\.url) ||
-                    applications.map(\.name) != self.applications.map(\.name) else { return }
+                guard applications != self.applications else { return }
                 self.applications = applications
-                if self.panel.isVisible { self.updateResults() }
+                self.updateResults()
             }
         }
     }
@@ -873,13 +902,22 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         clearButton.isHidden = search.stringValue.isEmpty
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let selected = showingClipboard && results.indices.contains(table.selectedRow) ? results[table.selectedRow] : nil
+        let nextResults: [LauncherResult]
         if showingClipboard {
-            results = clipboard.entries.filter { query.isEmpty || $0.localizedStandardContains(query) }
+            nextResults = clipboard.entries.filter { query.isEmpty || $0.localizedStandardContains(query) }
                 .map(LauncherResult.clipboardEntry)
         } else {
-            results = LauncherResult.search(query, applications: applications, history: history)
+            nextResults = LauncherResult.search(query, applications: applications, history: history)
         }
-        table.reloadData()
+        let dataChanged = needsTableReload || nextResults != results || query != renderedQuery
+            || showingClipboard != renderedClipboardMode
+        if dataChanged {
+            results = nextResults
+            renderedQuery = query
+            renderedClipboardMode = showingClipboard
+            needsTableReload = false
+            table.reloadData()
+        }
         updateSectionHeaderText()
         emptyMessage.stringValue = query.isEmpty ? "No apps found" : "No matching apps"
         if showingClipboard { emptyMessage.stringValue = query.isEmpty ? "Clipboard history is empty" : "No matching clips" }
