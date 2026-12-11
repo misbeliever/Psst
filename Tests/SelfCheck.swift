@@ -211,6 +211,18 @@ enum PsstChecks {
             precondition(utility.location == "macOS · Utilities")
             precondition(LauncherShortcut.standard.displayName == "⌃⌥Space")
             precondition(LauncherShortcut.standard.keyParts == ["⌃", "⌥", "Space"])
+            let ctrlSpaceEvent = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 0,
+                windowNumber: 0, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                isARepeat: false, keyCode: UInt16(kVK_Space)
+            )!
+            let cmdSpaceEvent = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: 0, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                isARepeat: false, keyCode: UInt16(kVK_Space)
+            )!
+            precondition(LauncherShortcut(event: ctrlSpaceEvent)?.displayName == "⌃Space")
+            precondition(LauncherShortcut(event: cmdSpaceEvent)?.displayName == "⌘Space")
             precondition(LauncherShortcut.clipboard.conflicts(with: LauncherShortcut(keyCode: LauncherShortcut.clipboard.keyCode,
                                                                                     modifiers: LauncherShortcut.clipboard.modifiers,
                                                                                     key: "v")))

@@ -58,6 +58,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     var windowScreen: NSScreen? { window.screen }
 
     private var monitor: Any?
+    private var symbolicHotKeyToken: UnsafeMutableRawPointer?
     private var shortcut = LauncherShortcut.standard
     private var isRegistered = false
     private var currentAppearance = LauncherAppearance(defaults: .standard)
@@ -528,7 +529,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         }
         recordButton.title = "Cancel"
         statusDot.color = currentAppearance.theme.palette.accent
-        statusMessage.stringValue = "Press a key with ⌃, ⌥, or ⌘. Esc to cancel."
+        statusMessage.stringValue = "Press any shortcut (e.g. ⌃Space, ⌘Space). Esc to cancel."
+        symbolicHotKeyToken = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.window else { return event }
             if event.isARepeat { return nil }
@@ -556,11 +558,21 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     }
 
     private func stopRecording() {
+        if let token = symbolicHotKeyToken {
+            PopSymbolicHotKeyMode(token)
+            symbolicHotKeyToken = nil
+        }
         guard let monitor else { return }
         NSEvent.removeMonitor(monitor)
         self.monitor = nil
         recordButton.title = "Change…"
         showCurrentShortcut()
+    }
+
+    deinit {
+        if let token = symbolicHotKeyToken {
+            PopSymbolicHotKeyMode(token)
+        }
     }
 
     private func showCurrentShortcut() {
