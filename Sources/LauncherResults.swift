@@ -21,12 +21,19 @@ struct LauncherHistory: Codable {
         return recency
     }
 
-    func counts(for query: String) -> [String: Int] {
-        guard !picks.isEmpty else { return [:] }
+    func preferences(for query: String) -> (counts: [String: Int], preferredPath: String?) {
+        guard !picks.isEmpty else { return ([:], nil) }
         let key = Self.queryKey(query)
         var counts: [String: Int] = [:]
-        for pick in picks where pick.query == key { counts[pick.path, default: 0] += 1 }
-        return counts
+        var lastPath: String?
+        var preferredPath: String?
+        for pick in picks where pick.query == key {
+            counts[pick.path, default: 0] += 1
+            // Only the two most recent choices for this query can override an exact match.
+            preferredPath = lastPath == pick.path ? pick.path : nil
+            lastPath = pick.path
+        }
+        return (counts, preferredPath)
     }
 
     private static func queryKey(_ query: String) -> String {
@@ -71,14 +78,16 @@ enum LauncherResult: Equatable {
                 .map { .application($0.app) }
         }
         guard let compiled = CompiledQuery(query) else { return [] }
-        let counts = history.counts(for: query)
+        let preferences = history.preferences(for: query)
         var matches: [(result: Self, rank: Int, picks: Int)] = []
         matches.reserveCapacity(16)
 
         for app in applications {
             guard app.name.utf8.count >= compiled.compactASCII.count else { continue }
             if let rank = Self.rank(indexed: app.indexedName, query: compiled) {
-                matches.append((.application(app), rank, counts[app.url.path] ?? 0))
+                let path = app.url.path
+                let effectiveRank = preferences.preferredPath == path ? -1 : rank
+                matches.append((.application(app), effectiveRank, preferences.counts[path] ?? 0))
             }
         }
         if let rank = Self.rank(indexed: Self.settingsIndexedName, query: compiled) {
@@ -94,7 +103,7 @@ enum LauncherResult: Equatable {
         }
 
         matches.sort {
-            if $0.rank == 0 || $1.rank == 0 { return $0.rank < $1.rank }
+            if $0.rank <= 0 || $1.rank <= 0 { return $0.rank < $1.rank }
             if $0.picks != $1.picks { return $0.picks > $1.picks }
             return $0.rank < $1.rank
         }

@@ -21,7 +21,7 @@ Psst is a native macOS launcher built around four core values: **speed**, **simp
 ## 3. Buttery-Smooth Action
 - **Keyboard-first, zero friction.** Opening, filtering, navigating (`↑`/`↓`), jumping directly (`⌘1`–`⌘6`), acting (`↵`), opening Settings (`⌘,`), stepping back (`Esc`), and dismissing should require zero pointer movement and zero hesitation—while subtle pointer hover feedback keeps mouse interaction equally responsive.
 - **Non-blocking motion.** Any animation should feel crisp, physical, and interruptible—never blocking input, delaying focus, or getting in the way of fast typing—and should always respect `Reduce Motion`.
-- **Predictable, forgiving search with clear match feedback.** Match exact names, prefixes, word boundaries, acronyms (`ss`, `am`), and abbreviations (`trml`) cleanly—without noisy false positives on 1–2 character queries—and learn from recent picks without ever letting history override an exact match. Subtly highlight matched characters in result rows so acronym and word-boundary hits read instantly.
+- **Predictable, forgiving search with clear match feedback.** Match exact names, prefixes, word boundaries, acronyms (`ss`, `am`), and abbreviations (`trml`) cleanly—without noisy false positives on 1–2 character queries. Exact matches come first unless the last two choices for that query were the same app, in which case that app comes first. Subtly highlight matched characters in result rows so acronym and word-boundary hits read instantly.
 - **Direct, honest feedback.** Show **Switch** for running apps and **Open** for closed ones; disable actions that don't apply; surface shortcut conflicts clearly rather than failing silently.
 
 ## 4. Native macOS Craft
