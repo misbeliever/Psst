@@ -66,9 +66,9 @@ enum LauncherResult: Equatable {
         if query.isEmpty {
             let recency = history.recencyByPath
             guard !recency.isEmpty else { return applications.map(Self.application) }
-            return applications.sorted {
-                recency[$0.url.path, default: -1] > recency[$1.url.path, default: -1]
-            }.map(Self.application)
+            return applications.map { (app: $0, lastPick: recency[$0.url.path, default: -1]) }
+                .sorted { $0.lastPick > $1.lastPick }
+                .map { .application($0.app) }
         }
         guard let compiled = CompiledQuery(query) else { return [] }
         let counts = history.counts(for: query)
@@ -76,7 +76,8 @@ enum LauncherResult: Equatable {
         matches.reserveCapacity(16)
 
         for app in applications {
-            if let rank = Self.rank(text: app.name, query: compiled) {
+            guard app.name.utf8.count >= compiled.compactASCII.count else { continue }
+            if let rank = Self.rank(indexed: app.indexedName, query: compiled) {
                 matches.append((.application(app), rank, counts[app.url.path] ?? 0))
             }
         }
@@ -102,22 +103,14 @@ enum LauncherResult: Equatable {
 
     func rank(for query: String) -> Int? {
         guard let compiled = CompiledQuery(query) else { return nil }
-        if let nameRank = Self.rank(text: name, query: compiled) {
-            return nameRank
+        if case let .systemSetting(pane) = self {
+            return Self.rank(pane: IndexedPane(pane), query: compiled)
         }
-        guard case let .systemSetting(pane) = self else { return nil }
-        var bestAliasRank: Int?
-        for alias in pane.aliases {
-            if let aliasRank = Self.rank(text: alias, query: compiled), aliasRank <= 2 {
-                let adjusted = aliasRank == 0 ? 1 : 4
-                if let current = bestAliasRank {
-                    bestAliasRank = min(current, adjusted)
-                } else {
-                    bestAliasRank = adjusted
-                }
-            }
+        guard name.utf8.count >= compiled.compactASCII.count else { return nil }
+        if case let .application(app) = self {
+            return Self.rank(indexed: app.indexedName, query: compiled)
         }
-        return bestAliasRank
+        return Self.rank(indexed: IndexedText(name), query: compiled)
     }
 
     private struct CompiledQuery {
@@ -149,7 +142,7 @@ enum LauncherResult: Equatable {
                     pureASCII = false
                     break
                 }
-                let lower = (b >= 65 && b <= 90) ? (b | 32) : b
+                let lower = LauncherResult.lowerASCII(b)
                 bytes.append(lower)
                 if lower != 32 && lower != 9 && lower != 10 && lower != 13 {
                     compact.append(lower)
@@ -178,55 +171,15 @@ enum LauncherResult: Equatable {
         }
     }
 
-    private struct IndexedText {
-        let isASCII: Bool
-        let lowerBytes: [UInt8]
-        let wordStarts: [Bool]
-        let charMask: UInt64
-        let tokens: [Token]
+    enum IndexedText {
+        case ascii(bytes: [UInt8], mask: UInt64)
+        case unicode([Token])
 
         init(_ text: String) {
-            var pureASCII = true
-            for b in text.utf8 where b >= 128 { pureASCII = false; break }
-            if pureASCII {
-                var lower: [UInt8] = []
-                var starts: [Bool] = []
-                lower.reserveCapacity(text.utf8.count)
-                starts.reserveCapacity(text.utf8.count)
-                var mask: UInt64 = 0
-                var prev: UInt8 = 0
-                var hasPrev = false
-                for b in text.utf8 {
-                    let isStart: Bool
-                    if hasPrev {
-                        let prevLower = prev >= 97 && prev <= 122
-                        let prevUpper = prev >= 65 && prev <= 90
-                        let prevDigit = prev >= 48 && prev <= 57
-                        let prevAlnum = prevLower || prevUpper || prevDigit
-                        let curUpper = b >= 65 && b <= 90
-                        let curLetter = curUpper || (b >= 97 && b <= 122)
-                        isStart = !prevAlnum || (prevLower && curUpper) || (prevDigit && curLetter)
-                    } else {
-                        isStart = true
-                    }
-                    let lb = (b >= 65 && b <= 90) ? (b | 32) : b
-                    lower.append(lb)
-                    starts.append(isStart)
-                    mask |= LauncherResult.asciiBit(lb)
-                    prev = b
-                    hasPrev = true
-                }
-                self.isASCII = true
-                self.lowerBytes = lower
-                self.wordStarts = starts
-                self.charMask = mask
-                self.tokens = []
+            if let mask = LauncherResult.asciiMask(text.utf8) {
+                self = .ascii(bytes: Array(text.utf8), mask: mask)
             } else {
-                self.isASCII = false
-                self.lowerBytes = []
-                self.wordStarts = []
-                self.charMask = 0
-                self.tokens = LauncherResult.tokens(for: text)
+                self = .unicode(LauncherResult.tokens(for: text))
             }
         }
     }
@@ -235,12 +188,42 @@ enum LauncherResult: Equatable {
         let pane: SystemSettingPane
         let name: IndexedText
         let aliases: [IndexedText]
+
+        init(_ pane: SystemSettingPane) {
+            self.pane = pane
+            name = IndexedText(pane.name)
+            aliases = pane.aliases.map(IndexedText.init)
+        }
     }
 
     private static let settingsIndexedName = IndexedText("Psst Settings")
     private static let clipboardIndexedName = IndexedText("Clipboard History")
-    private static let indexedPanes: [IndexedPane] = SystemSettingPane.all.map { pane in
-        IndexedPane(pane: pane, name: IndexedText(pane.name), aliases: pane.aliases.map(IndexedText.init))
+    private static let indexedPanes = SystemSettingPane.all.map(IndexedPane.init)
+
+    private static func lowerASCII(_ byte: UInt8) -> UInt8 {
+        (65...90).contains(byte) ? byte | 32 : byte
+    }
+
+    private static func isWordStart(_ bytes: [UInt8], at index: Int) -> Bool {
+        guard index > 0 else { return true }
+        let previous = bytes[index - 1]
+        let current = bytes[index]
+        switch previous {
+        case 97...122: return (65...90).contains(current)
+        case 65...90: return false
+        case 48...57: return (97...122).contains(lowerASCII(current))
+        default: return true
+        }
+    }
+
+    // Reject missing letters and digits before scanning for a match. Non-ASCII needs folding.
+    private static func asciiMask(_ bytes: String.UTF8View) -> UInt64? {
+        var mask: UInt64 = 0
+        for byte in bytes {
+            guard byte < 128 else { return nil }
+            mask |= asciiBit(lowerASCII(byte))
+        }
+        return mask
     }
 
     @inline(__always)
@@ -260,253 +243,77 @@ enum LauncherResult: Equatable {
         }
         var bestAliasRank: Int?
         for alias in pane.aliases {
-            if let aliasRank = rank(indexed: alias, query: query), aliasRank <= 2 {
-                let adjusted = aliasRank == 0 ? 1 : 4
-                if let current = bestAliasRank {
-                    bestAliasRank = min(current, adjusted)
-                } else {
-                    bestAliasRank = adjusted
-                }
-            }
+            guard let rank = rank(indexed: alias, query: query), rank <= 2 else { continue }
+            if rank == 0 { return 1 }
+            bestAliasRank = 4
         }
         return bestAliasRank
     }
 
     private static func rank(indexed: IndexedText, query: CompiledQuery) -> Int? {
-        if query.isASCII && indexed.isASCII {
-            guard (indexed.charMask & query.asciiCharMask) == query.asciiCharMask else { return nil }
-            return rankASCII(lowerBytes: indexed.lowerBytes, wordStarts: indexed.wordStarts, query: query)
+        switch indexed {
+        case let .unicode(tokens):
+            return rankUnicode(tokens: tokens, query: query)
+        case let .ascii(bytes, mask):
+            guard mask & query.asciiCharMask == query.asciiCharMask else { return nil }
+            if query.isASCII { return rankASCII(bytes, query: query) }
+            let tokens = bytes.indices.map { index in
+                Token(char: Character(UnicodeScalar(lowerASCII(bytes[index]))),
+                      isWordStart: isWordStart(bytes, at: index), sourceIndex: index)
+            }
+            return rankUnicode(tokens: tokens, query: query)
         }
-        let tokens = indexed.isASCII ? Self.tokensFromASCII(indexed.lowerBytes, indexed.wordStarts) : indexed.tokens
-        return rankUnicode(tokens: tokens, query: query)
     }
 
-    private static func rank(text: String, query: CompiledQuery) -> Int? {
-        if query.isASCII {
-            // Single-pass zero-allocation ASCII check + bloom filter + byte extraction
-            let utf8 = text.utf8
-            let count = utf8.count
-            guard count >= query.compactASCII.count else { return nil }
-
-            var pureASCII = true
-            var mask: UInt64 = 0
-            for b in utf8 {
-                if b >= 128 { pureASCII = false; break }
-                let lb = (b >= 65 && b <= 90) ? (b | 32) : b
-                mask |= asciiBit(lb)
-            }
-            if pureASCII {
-                guard (mask & query.asciiCharMask) == query.asciiCharMask else { return nil }
-                return text.utf8.withContiguousStorageIfAvailable { buf -> Int? in
-                    rankASCIIBuffer(buf, query: query)
-                } ?? rankASCIIFallback(text, query: query)
-            }
-        }
-        return rankUnicode(tokens: Self.tokens(for: text), query: query)
-    }
-
-    private static func rankASCIIBuffer(_ raw: UnsafeBufferPointer<UInt8>, query: CompiledQuery) -> Int? {
-        let n = raw.count
-        let q = query.asciiBytes
-        let qLen = q.count
-        let compact = query.compactASCII
-        let cLen = compact.count
-
-        // 1. Substring check (exact / prefix / word-start / mid-substring)
-        if qLen <= n {
-            let limit = n - qLen
-            var firstHit = -1
-            var wordStartHit = false
-            let q0 = q[0]
-            var prev: UInt8 = 0
-            for i in 0...limit {
-                let b = raw[i]
-                let lb = (b >= 65 && b <= 90) ? (b | 32) : b
-                if lb == q0 {
-                    var ok = true
-                    var off = 1
-                    while off < qLen {
-                        let cb = raw[i + off]
-                        let clb = (cb >= 65 && cb <= 90) ? (cb | 32) : cb
-                        if clb != q[off] { ok = false; break }
-                        off += 1
-                    }
-                    if ok {
-                        if i == 0 { return n == qLen ? 0 : 1 }
-                        if firstHit < 0 { firstHit = i }
-                        let prevLower = prev >= 97 && prev <= 122
-                        let prevUpper = prev >= 65 && prev <= 90
-                        let prevDigit = prev >= 48 && prev <= 57
-                        let prevAlnum = prevLower || prevUpper || prevDigit
-                        let curUpper = b >= 65 && b <= 90
-                        let curLetter = curUpper || (b >= 97 && b <= 122)
-                        if !prevAlnum || (prevLower && curUpper) || (prevDigit && curLetter) {
-                            wordStartHit = true
-                            break
-                        }
-                    }
+    private static func rankASCII(_ bytes: [UInt8], query: CompiledQuery) -> Int? {
+        let pattern = query.asciiBytes
+        var hasSubstring = false
+        if pattern.count <= bytes.count {
+            for start in 0...(bytes.count - pattern.count) where lowerASCII(bytes[start]) == pattern[0] {
+                var offset = 1
+                while offset < pattern.count, lowerASCII(bytes[start + offset]) == pattern[offset] {
+                    offset += 1
                 }
-                prev = b
-            }
-            if wordStartHit { return 2 }
-            if firstHit >= 0 {
-                if cLen > 0, matchesWordBoundariesRawASCII(compact, in: raw) { return 3 }
-                return 4
+                guard offset == pattern.count else { continue }
+                if start == 0 { return bytes.count == pattern.count ? 0 : 1 }
+                if isWordStart(bytes, at: start) { return 2 }
+                hasSubstring = true
             }
         }
 
-        guard cLen > 0 else { return nil }
-        if matchesWordBoundariesRawASCII(compact, in: raw) { return 3 }
-        if cLen >= 3, matchesSubsequenceRawASCII(compact, in: raw) { return 5 }
+        let compact = query.compactASCII
+        if matchesWordBoundariesASCII(compact, in: bytes) { return 3 }
+        if hasSubstring { return 4 }
+        guard compact.count >= 3 else { return nil }
+        var matched = 0
+        for byte in bytes where lowerASCII(byte) == compact[matched] {
+            matched += 1
+            if matched == compact.count { return 5 }
+        }
         return nil
     }
 
-    private static func rankASCIIFallback(_ text: String, query: CompiledQuery) -> Int? {
-        let bytes = Array(text.utf8)
-        return bytes.withUnsafeBufferPointer { rankASCIIBuffer($0, query: query) }
-    }
-
-    private static func rankASCII(lowerBytes: [UInt8], wordStarts: [Bool], query: CompiledQuery) -> Int? {
-        let n = lowerBytes.count
-        let q = query.asciiBytes
-        let qLen = q.count
-        let compact = query.compactASCII
-        let cLen = compact.count
-
-        if qLen <= n {
-            let limit = n - qLen
-            var firstHit = -1
-            var wordStartHit = false
-            let q0 = q[0]
-            for i in 0...limit where lowerBytes[i] == q0 {
-                var ok = true
-                var off = 1
-                while off < qLen {
-                    if lowerBytes[i + off] != q[off] { ok = false; break }
-                    off += 1
-                }
-                if ok {
-                    if i == 0 { return n == qLen ? 0 : 1 }
-                    if firstHit < 0 { firstHit = i }
-                    if wordStarts[i] { wordStartHit = true; break }
-                }
-            }
-            if wordStartHit { return 2 }
-            if firstHit >= 0 {
-                if cLen > 0, matchesWordBoundariesASCII(compact, lowerBytes: lowerBytes, wordStarts: wordStarts) { return 3 }
-                return 4
-            }
-        }
-
-        guard cLen > 0 else { return nil }
-        if matchesWordBoundariesASCII(compact, lowerBytes: lowerBytes, wordStarts: wordStarts) { return 3 }
-        if cLen >= 3, matchesSubsequenceASCII(compact, in: lowerBytes) { return 5 }
-        return nil
-    }
-
-    private static func matchesWordBoundariesRawASCII(_ query: [UInt8], in raw: UnsafeBufferPointer<UInt8>) -> Bool {
-        let m = query.count
-        guard m > 0, m <= 64 else { return false }
-        let targetBit: UInt64 = UInt64(1) << UInt64(m - 1)
+    private static func matchesWordBoundariesASCII(_ query: [UInt8], in bytes: [UInt8]) -> Bool {
+        guard (1...64).contains(query.count) else { return false }
+        let target = UInt64(1) << (query.count - 1)
+        // Each bit represents a matched prefix. Only word starts can resume after a gap.
         var seen: UInt64 = 0
-        var prevMatch: UInt64 = 0
-        var prevByte: UInt8 = 0
-        for i in 0..<raw.count {
-            let b = raw[i]
-            let isStart: Bool
-            if i == 0 {
-                isStart = true
-            } else {
-                let prevLower = prevByte >= 97 && prevByte <= 122
-                let prevUpper = prevByte >= 65 && prevByte <= 90
-                let prevDigit = prevByte >= 48 && prevByte <= 57
-                let prevAlnum = prevLower || prevUpper || prevDigit
-                let curUpper = b >= 65 && b <= 90
-                let curLetter = curUpper || (b >= 97 && b <= 122)
-                isStart = !prevAlnum || (prevLower && curUpper) || (prevDigit && curLetter)
-            }
-            prevByte = b
-            let lb = (b >= 65 && b <= 90) ? (b | 32) : b
+        var previous: UInt64 = 0
+        for index in bytes.indices {
+            let byte = lowerASCII(bytes[index])
+            let start = isWordStart(bytes, at: index)
+            var candidates = start ? (seen << 1) | 1 : previous << 1
             var next: UInt64 = 0
-            if lb == query[0], isStart { next |= 1 }
-            let candidates = (prevMatch << 1) | (isStart ? (seen << 1) : 0)
-            if candidates != 0 {
-                for j in 1..<m {
-                    let bit = UInt64(1) << UInt64(j)
-                    if (candidates & bit) != 0 && lb == query[j] {
-                        next |= bit
-                    }
-                }
+            while candidates != 0 {
+                let position = candidates.trailingZeroBitCount
+                if byte == query[position] { next |= UInt64(1) << position }
+                candidates &= candidates - 1
             }
-            if (next & targetBit) != 0 { return true }
+            if next & target != 0 { return true }
             seen |= next
-            prevMatch = next
+            previous = next
         }
         return false
-    }
-
-    private static func matchesWordBoundariesASCII(_ query: [UInt8], lowerBytes: [UInt8], wordStarts: [Bool]) -> Bool {
-        let m = query.count
-        guard m > 0, m <= 64 else { return false }
-        let targetBit: UInt64 = UInt64(1) << UInt64(m - 1)
-        var seen: UInt64 = 0
-        var prevMatch: UInt64 = 0
-        for i in 0..<lowerBytes.count {
-            let lb = lowerBytes[i]
-            let isStart = wordStarts[i]
-            var next: UInt64 = 0
-            if lb == query[0], isStart { next |= 1 }
-            let candidates = (prevMatch << 1) | (isStart ? (seen << 1) : 0)
-            if candidates != 0 {
-                for j in 1..<m {
-                    let bit = UInt64(1) << UInt64(j)
-                    if (candidates & bit) != 0 && lb == query[j] {
-                        next |= bit
-                    }
-                }
-            }
-            if (next & targetBit) != 0 { return true }
-            seen |= next
-            prevMatch = next
-        }
-        return false
-    }
-
-    private static func matchesSubsequenceRawASCII(_ query: [UInt8], in raw: UnsafeBufferPointer<UInt8>) -> Bool {
-        var qi = 0
-        let m = query.count
-        var target = query[0]
-        for i in 0..<raw.count {
-            let b = raw[i]
-            let lb = (b >= 65 && b <= 90) ? (b | 32) : b
-            if lb == target {
-                qi += 1
-                if qi == m { return true }
-                target = query[qi]
-            }
-        }
-        return false
-    }
-
-    private static func matchesSubsequenceASCII(_ query: [UInt8], in lowerBytes: [UInt8]) -> Bool {
-        var qi = 0
-        let m = query.count
-        var target = query[0]
-        for lb in lowerBytes where lb == target {
-            qi += 1
-            if qi == m { return true }
-            target = query[qi]
-        }
-        return false
-    }
-
-    private static func tokensFromASCII(_ lowerBytes: [UInt8], _ wordStarts: [Bool]) -> [Token] {
-        var result: [Token] = []
-        result.reserveCapacity(lowerBytes.count)
-        for i in 0..<lowerBytes.count {
-            result.append(Token(char: Character(UnicodeScalar(lowerBytes[i])), isWordStart: wordStarts[i], sourceIndex: i))
-        }
-        return result
     }
 
     private static func rankUnicode(tokens: [Token], query: CompiledQuery) -> Int? {
@@ -525,7 +332,7 @@ enum LauncherResult: Equatable {
         return nil
     }
 
-    private struct Token {
+    struct Token {
         let char: Character
         let isWordStart: Bool
         let sourceIndex: Int

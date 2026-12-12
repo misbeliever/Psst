@@ -84,7 +84,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         return controller
     }()
     var refreshing = false
-    var opening = false
+    var pendingLaunchID: UUID?
     let measure = CommandLine.arguments.contains("--measure")
     let positionKey = "launcherTopLeft"
     static let historyKey = "launcherHistory"
@@ -197,6 +197,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     @objc func showSettings() {
+        pendingLaunchID = nil
         dismiss()
         // Let the nonactivating launcher release keyboard focus before raising Settings.
         DispatchQueue.main.async {
@@ -236,20 +237,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             return
         }
         let t0 = measure ? GetCurrentEventTime() : 0
-        previewingFromSettings = false
-        panel.lastDragOrigin = nil
-        if !clipboardMode, resultsWarmForEmptyAppMode, !showingClipboard, search.stringValue.isEmpty, !needsTableReload {
-            if !results.isEmpty, table.selectedRow != 0 {
-                suppressNextSelectionSlide = true
-                table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-                table.scrollRowToVisible(0)
-                syncSelectionPill(animated: false)
-                updateSelectionAction()
-            }
-        } else {
-            setClipboardMode(clipboardMode)
-            updateResults()
-        }
+        prepareForPresentation(clipboardMode: clipboardMode)
         let tResults = measure ? GetCurrentEventTime() : 0
         let screens = NSScreen.screens
         let savedPosition = UserDefaults.standard.array(forKey: positionKey) as? [Double]
@@ -299,6 +287,25 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         refreshApplications()
     }
 
+    func prepareForPresentation(clipboardMode: Bool) {
+        // A previous launch may still finish, but its error belongs to the old search.
+        pendingLaunchID = nil
+        previewingFromSettings = false
+        panel.lastDragOrigin = nil
+        if !clipboardMode, resultsWarmForEmptyAppMode, !showingClipboard, search.stringValue.isEmpty, !needsTableReload {
+            if !results.isEmpty, table.selectedRow != 0 {
+                suppressNextSelectionSlide = true
+                table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                table.scrollRowToVisible(0)
+                syncSelectionPill(animated: false)
+                updateSelectionAction()
+            }
+        } else {
+            setClipboardMode(clipboardMode)
+            updateResults()
+        }
+    }
+
     private func openClipboard() {
         guard clipboard.isEnabled else { showSettings(); return }
         clipboard.capture()
@@ -325,6 +332,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func handlePanelKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers.isEmpty, event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter) {
+            if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
             openSelection()
             return true
         }
@@ -617,6 +625,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         case #selector(NSResponder.cancelOperation(_:)):
             dismiss()
         case #selector(NSResponder.insertNewline(_:)):
+            guard !textView.hasMarkedText() else { return false }
             openSelection()
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
             guard !results.isEmpty else { return true }
@@ -631,7 +640,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     @objc func openSelection() {
-        guard !opening, results.indices.contains(table.selectedRow) else { return }
+        guard pendingLaunchID == nil, results.indices.contains(table.selectedRow) else { return }
         let selected: Application
         switch results[table.selectedRow] {
         case let .application(app): selected = app
@@ -655,23 +664,30 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             recordPick(selected, query: query)
             return
         }
-        opening = true
+        let launchID = UUID()
+        pendingLaunchID = launchID
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         configuration.createsNewApplicationInstance = false
         NSWorkspace.shared.openApplication(at: selected.url, configuration: configuration) { _, error in
             DispatchQueue.main.async {
-                self.opening = false
-                if let error {
-                    if !self.panel.isVisible { self.toggleFromMenu() }
-                    self.search.stringValue = query
-                    self.updateResults()
-                    self.showTransientError(error.localizedDescription)
-                } else {
-                    self.recordPick(selected, query: query)
-                }
+                self.finishLaunch(launchID, app: selected, query: query, error: error)
             }
         }
+    }
+
+    func finishLaunch(_ id: UUID, app: Application, query: String, error: Error?) {
+        let isCurrent = pendingLaunchID == id
+        if isCurrent { pendingLaunchID = nil }
+        guard let error else {
+            recordPick(app, query: query)
+            return
+        }
+        guard isCurrent else { return }
+        if !panel.isVisible { toggleFromMenu() }
+        search.stringValue = query
+        updateResults()
+        showTransientError(error.localizedDescription)
     }
 
     private func recordPick(_ app: Application, query: String) {

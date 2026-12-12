@@ -3,6 +3,17 @@ import AppKit
 struct Application: Equatable {
     let name: String
     let url: URL
+    let indexedName: LauncherResult.IndexedText
+
+    init(name: String, url: URL) {
+        self.name = name
+        self.url = url
+        indexedName = LauncherResult.IndexedText(name)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.name == rhs.name && lhs.url == rhs.url
+    }
 
     static func installed() -> [Application] {
         let manager = FileManager.default

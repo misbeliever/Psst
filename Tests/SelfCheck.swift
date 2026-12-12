@@ -70,6 +70,41 @@ private func checkApplicationRefreshSelection() {
 }
 
 
+private func checkLauncherInput() {
+    _ = NSApplication.shared
+    let launcher = Launcher()
+    launcher.configurePanel()
+    let app = Application(name: "Terminal", url: URL(fileURLWithPath: "/Terminal.app"))
+    let oldLaunch = UUID()
+    launcher.pendingLaunchID = oldLaunch
+    launcher.prepareForPresentation(clipboardMode: false)
+    precondition(launcher.pendingLaunchID == nil)
+    launcher.search.stringValue = "new search"
+    let failure = CocoaError(.fileNoSuchFile)
+    launcher.finishLaunch(oldLaunch, app: app, query: "term", error: failure)
+    precondition(launcher.search.stringValue == "new search" && launcher.statusMessage.isHidden)
+    let newLaunch = UUID()
+    launcher.pendingLaunchID = newLaunch
+    launcher.finishLaunch(oldLaunch, app: app, query: "term", error: failure)
+    precondition(launcher.pendingLaunchID == newLaunch && !launcher.panel.isVisible)
+
+    precondition(launcher.panel.makeFirstResponder(launcher.search))
+    let editor = launcher.search.currentEditor() as! NSTextView
+    editor.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0),
+                         replacementRange: NSRange(location: NSNotFound, length: 0))
+    precondition(editor.hasMarkedText())
+    for code in [kVK_Return, kVK_ANSI_KeypadEnter] {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                     windowNumber: launcher.panel.windowNumber, context: nil, characters: "\r",
+                                     charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: UInt16(code))!
+        precondition(!launcher.handlePanelKey(event), "Return must reach the input method during composition")
+    }
+    let newline = #selector(NSResponder.insertNewline(_:))
+    precondition(!launcher.control(launcher.search, textView: editor, doCommandBy: newline))
+    editor.unmarkText()
+    precondition(launcher.control(launcher.search, textView: editor, doCommandBy: newline))
+}
+
 @main
 enum PsstChecks {
     static func main() throws {
@@ -177,6 +212,14 @@ enum PsstChecks {
             precondition(result.matchedIndices(for: "cafe") == [0, 1, 2, 3])
             precondition(result.matchedIndices(for: "") == [])
             precondition(LauncherResult.application(onePassword).rank(for: "pass") == 2)
+            let street = Application(name: "Straße", url: URL(fileURLWithPath: "/Street.app"))
+            precondition(LauncherResult.search("strasse", applications: [street]) == [.application(street)])
+            precondition(LauncherResult.application(street).matchedIndices(for: "ss") == [4, 4])
+            precondition(LauncherResult.search("térm", applications: [terminal]).first == .application(terminal))
+            let initials = String(repeating: "a", count: 64)
+            let longName = Application(name: String(repeating: "A ", count: 64), url: URL(fileURLWithPath: "/Long.app"))
+            precondition(LauncherResult.application(longName).rank(for: initials) == 3)
+            precondition(LauncherResult.application(longName).rank(for: initials + "a") == nil)
             precondition(LauncherResult.search("trml", applications: [terminal, activityMonitor]).map(\.name) == ["Terminal"])
             precondition(LauncherResult.search("", applications: [systemSettings]).map(\.name) == ["System Settings"])
             precondition(LauncherResult.search("clip", applications: []).first?.name == "Clipboard History")
@@ -265,6 +308,7 @@ enum PsstChecks {
                                                      size: NSSize(width: 490, height: 406), in: display)
                          == NSPoint(x: -490, y: 50))
             checkApplicationRefreshSelection()
+            checkLauncherInput()
             print("Search, history, shortcut, appearance, window position, and refresh selection checks passed")
         }
     }
