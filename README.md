@@ -69,12 +69,13 @@ open build/Psst.app
 Test harnesses live in `Tests/SelfCheck.swift` and are excluded from the `Psst.app` release binary.
 
 ```sh
-# Run all checks (search/ranking, Settings a11y, < 1 ms 200-app benchmark, clipboard privacy)
+# Run all checks (search/ranking, Settings a11y, global shortcuts, < 1 ms 200-app benchmark, clipboard privacy)
 ./test.sh
 
 # Or run a single check
 ./test.sh --self-check
 ./test.sh --settings-self-check
+./test.sh --shortcut-self-check
 ./test.sh --benchmark-search
 ./test.sh --clipboard-self-check
 

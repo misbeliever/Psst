@@ -105,10 +105,72 @@ private func checkLauncherInput() {
     precondition(launcher.control(launcher.search, textView: editor, doCommandBy: newline))
 }
 
+private func checkGlobalShortcuts() {
+    _ = NSApplication.shared
+    let manager = GlobalHotKeyManager()
+    defer { manager.unregisterAll() }
+    let modifiers = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+    let first = LauncherShortcut(keyCode: UInt32(kVK_F17), modifiers: modifiers, key: "F17")
+    let second = LauncherShortcut(keyCode: UInt32(kVK_F18), modifiers: modifiers, key: "F18")
+    precondition(manager.install())
+    precondition(manager.registerMain(first))
+    precondition(manager.registerClipboard(second))
+    precondition(!manager.registerMain(second), "A clipboard conflict must reject the replacement")
+    manager.unregisterClipboard()
+    precondition(!manager.registerClipboard(first), "A failed replacement must keep the original binding")
+    precondition(manager.registerMain(second))
+    precondition(manager.registerClipboard(first), "Replacing the main shortcut must release its old binding")
+    manager.unregisterAll()
+    precondition(!manager.isMainRegistered && !manager.isClipboardRegistered)
+    precondition(manager.install() && manager.registerMain(first) && manager.registerClipboard(second))
+
+    let initialMode = GetSymbolicHotKeyMode()
+    var attempts: [LauncherShortcut] = []
+    let settings = ShortcutSettings(update: { shortcut in
+        attempts.append(shortcut)
+        return manager.registerMain(shortcut)
+    }, updateAppearance: { _ in }, clipboard: ClipboardHistory(), updateClipboard: { true })
+    defer { withExtendedLifetime(settings) {} }
+    let button = settings.recordButton
+    let window = button.window!
+    func startRecording() {
+        button.performClick(nil)
+        precondition(GetSymbolicHotKeyMode() == OptionBits(kHIHotKeyModeAllDisabled))
+    }
+    func sendKey(_ code: Int, flags: NSEvent.ModifierFlags = []) {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                     windowNumber: window.windowNumber, context: nil, characters: "",
+                                     charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code))!
+        NSApp.sendEvent(event)
+    }
+
+    startRecording()
+    sendKey(kVK_Escape)
+    precondition(attempts.isEmpty && GetSymbolicHotKeyMode() == initialMode)
+    startRecording()
+    settings.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: window))
+    precondition(GetSymbolicHotKeyMode() == initialMode)
+    startRecording()
+    let flags: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+    sendKey(kVK_F18, flags: flags)
+    precondition(attempts == [second] && GetSymbolicHotKeyMode() == OptionBits(kHIHotKeyModeAllDisabled))
+    manager.unregisterClipboard()
+    sendKey(kVK_F18, flags: flags)
+    precondition(attempts == [second, second] && GetSymbolicHotKeyMode() == initialMode)
+    precondition(!manager.registerClipboard(second))
+    precondition(manager.registerClipboard(first))
+    startRecording()
+    window.close()
+    precondition(GetSymbolicHotKeyMode() == initialMode)
+}
+
 @main
 enum PsstChecks {
     static func main() throws {
-        if CommandLine.arguments.contains("--clipboard-self-check") {
+        if CommandLine.arguments.contains("--shortcut-self-check") {
+            checkGlobalShortcuts()
+            print("Global shortcut registration, conflicts, replacement, and recorder cleanup passed")
+        } else if CommandLine.arguments.contains("--clipboard-self-check") {
             let suite = "psst.clipboard.test.\(UUID().uuidString)"
             let defaults = UserDefaults(suiteName: suite)!
             let board = NSPasteboard.withUniqueName()

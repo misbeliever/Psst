@@ -37,7 +37,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let selectionSlideSwitch = ThemeSwitch()
 
     private let shortcutKeysStack = NSStackView()
-    private let recordButton = NSButton(title: "Change…", target: nil, action: nil)
+    let recordButton = NSButton(title: "Change…", target: nil, action: nil)
     private let statusDot = RunningDotView()
     private let statusMessage = NSTextField(wrappingLabelWithString: "")
 

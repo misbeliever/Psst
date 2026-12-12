@@ -27,6 +27,7 @@ if (( $# > 0 )); then
 else
     "$PWD/build/PsstChecks" --self-check
     "$PWD/build/PsstChecks" --settings-self-check
+    "$PWD/build/PsstChecks" --shortcut-self-check
     "$PWD/build/PsstChecks" --benchmark-search
     "$PWD/build/PsstChecks" --clipboard-self-check
 fi
