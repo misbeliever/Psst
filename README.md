@@ -24,20 +24,54 @@ Clipboard history is off by default. Turn it on to keep up to 50 text clips on y
 
 ## Install
 
-The Homebrew cask will be available with the first public release for Apple silicon Macs running macOS 27 or later.
+Requires an Apple silicon Mac running macOS 27 or later. Choose one Homebrew install.
+
+### Build locally
+
+With the Xcode Command Line Tools installed, Homebrew compiles Psst on your Mac.
+
+```sh
+brew install --formula misbeliever/tap/psst
+psst
+```
+
+Run `psst` to launch it from Homebrew’s directory. Update with `brew upgrade --formula psst`.
+
+### Download the app
+
+The cask installs the prebuilt app in Applications.
 
 ```sh
 brew install --cask misbeliever/tap/psst
 open -a Psst
 ```
 
+Psst isn't notarized by Apple. If macOS says **“Psst.app” Not Opened**, follow the steps below.
+
+<details>
+<summary>Open Psst for the first time</summary>
+
+<img src="Resources/screenshots/first-launch.png" alt="macOS says Apple could not verify Psst.app and offers Move to Trash or Done" width="278">
+
+Only continue if you trust the copy you installed from this tap or the [official releases](https://github.com/misbeliever/Psst/releases).
+
+1. Click **Done**.
+2. Open **System Settings → Privacy & Security** and scroll down to **Security**.
+3. Click **Open Anyway** beside Psst and confirm.
+
+If the button is missing, try opening Psst again, then return to Privacy & Security. [Apple’s guide](https://support.apple.com/en-us/102445) explains when to allow an exception.
+
+</details>
+
 Update with `brew upgrade --cask psst`.
 
-### Build from source
+### Development
 
 Requires macOS 27 or later and the Xcode Command Line Tools.
 
 ```sh
+git clone https://github.com/misbeliever/Psst.git
+cd Psst
 ./build.sh
 open build/Psst.app
 ```

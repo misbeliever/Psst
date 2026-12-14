@@ -65,23 +65,30 @@ jobs:
     if: github.event.repository.private == false
     runs-on: ubuntu-latest
     steps:
-      - name: Verify public download
+      - name: Verify public download and fetch tagged source
         env:
           SHA256: ${{ needs.release.outputs.sha256 }}
         run: |
           curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/Psst-arm64.zip" -o Psst-arm64.zip
           echo "$SHA256  Psst-arm64.zip" | sha256sum --check
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$RELEASE_TAG.tar.gz" -o source.tar.gz
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: misbeliever/homebrew-tap
           ref: main
           ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           path: tap
-      - name: Update Psst cask
+      - name: Update Psst formula and cask
         working-directory: tap
         env:
           SHA256: ${{ needs.release.outputs.sha256 }}
         run: |
+          source_sha=$(sha256sum ../source.tar.gz | cut -d ' ' -f 1)
+          source_url="https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$RELEASE_TAG.tar.gz"
+          sed -i -e "s|^  url .*|  url \"$source_url\"|" \
+                 -e "s|^  sha256 .*|  sha256 \"$source_sha\"|" Formula/psst.rb
+          grep -Fx "  url \"$source_url\"" Formula/psst.rb
+          grep -Fx "  sha256 \"$source_sha\"" Formula/psst.rb
           mkdir -p Casks
           cat > Casks/psst.rb <<RUBY
           cask "psst" do
@@ -101,7 +108,7 @@ jobs:
           RUBY
           git config user.name "misbeliever"
           git config user.email "902082+misbeliever@users.noreply.github.com"
-          git add Casks/psst.rb
+          git add Formula/psst.rb Casks/psst.rb
           git diff --cached --quiet && exit 0
           git commit -m "Update Psst to $RELEASE_TAG"
           git push origin main
