@@ -10,6 +10,7 @@ fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$cache"
 print -r -- "$PWD" > "$cache_stamp"
 cp Info.plist "$app/Contents/Info.plist"
+cp LICENSE NOTICE "$app/Contents/Resources/"
 icon_src="$PWD/Resources/MidnightPeek.png"
 icon_dst="$app/Contents/Resources/Psst.icns"
 if [[ -f "$icon_src" && ( ! -f "$icon_dst" || "$icon_src" -nt "$icon_dst" ) ]]; then

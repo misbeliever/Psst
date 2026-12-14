@@ -1,0 +1,97 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Check version and extract release notes
+        shell: bash
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected tag v$version from Info.plist"
+            exit 1
+          fi
+          awk -v tag="$GITHUB_REF_NAME" '
+            /^## / { if (found) exit; found = ($2 == tag); next }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "::error::Missing changelog entry"; exit 1; }
+          printf '\n[Source code (GPLv3)](https://github.com/%s/archive/%s.zip)\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> notes.md
+      - run: ./build.sh
+      - run: ./test.sh
+      - name: Package Psst
+        id: package
+        shell: bash
+        run: |
+          lipo -verify_arch arm64 build/Psst.app/Contents/MacOS/Psst
+          codesign --verify --deep --strict build/Psst.app
+          ditto -c -k --keepParent build/Psst.app Psst-arm64.zip
+          shasum -a 256 Psst-arm64.zip > Psst-arm64.zip.sha256
+          echo "sha256=$(cut -d ' ' -f 1 Psst-arm64.zip.sha256)" >> "$GITHUB_OUTPUT"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Psst $GITHUB_REF_NAME" \
+            --notes-file notes.md Psst-arm64.zip Psst-arm64.zip.sha256
+
+  homebrew:
+    needs: release
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify public download
+        env:
+          SHA256: ${{ needs.release.outputs.sha256 }}
+        run: |
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/Psst-arm64.zip" -o Psst-arm64.zip
+          echo "$SHA256  Psst-arm64.zip" | sha256sum --check
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: misbeliever/homebrew-tap
+          ref: main
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+      - name: Update Psst cask
+        working-directory: tap
+        env:
+          SHA256: ${{ needs.release.outputs.sha256 }}
+        run: |
+          mkdir -p Casks
+          cat > Casks/psst.rb <<RUBY
+          cask "psst" do
+            version "${GITHUB_REF_NAME#v}"
+            sha256 "$SHA256"
+
+            url "https://github.com/$GITHUB_REPOSITORY/releases/download/v#{version}/Psst-arm64.zip"
+            name "Psst"
+            desc "Keyboard launcher for apps and System Settings"
+            homepage "https://github.com/$GITHUB_REPOSITORY"
+
+            depends_on arch: :arm64
+            depends_on macos: :golden_gate
+
+            app "Psst.app"
+          end
+          RUBY
+          git config user.name "misbeliever"
+          git config user.email "902082+misbeliever@users.noreply.github.com"
+          git add Casks/psst.rb
+          git diff --cached --quiet && exit 0
+          git commit -m "Update Psst to $GITHUB_REF_NAME"
+          git push origin main
