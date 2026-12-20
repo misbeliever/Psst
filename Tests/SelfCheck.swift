@@ -1,26 +1,58 @@
 import AppKit
 import Carbon.HIToolbox
 
-private func checkLoginUpgrade() throws {
+private func checkHomebrewUpgrade() throws {
     let files = FileManager.default
     let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? files.removeItem(at: root) }
     let opt = root.appendingPathComponent("opt/psst")
     try files.createDirectory(at: opt.deletingLastPathComponent(), withIntermediateDirectories: true)
-    precondition(HomebrewLoginItem(app: root.appendingPathComponent("Applications/Psst.app"), home: root) == nil)
-    for version in ["0.1.0", "0.1.1"] {
+    precondition(HomebrewInstallation(app: root.appendingPathComponent("Applications/Psst.app"), home: root) == nil)
+    var monitor: DispatchSourceFileSystemObject?
+    defer { monitor?.cancel() }
+    var replacements: [String] = []
+    var original: HomebrewInstallation?
+    for version in ["0.1.0", "0.1.1", "0.1.2"] {
         let keg = root.appendingPathComponent("Cellar/psst/\(version)")
         let app = keg.appendingPathComponent("libexec/Psst.app")
-        try files.createDirectory(at: app, withIntermediateDirectories: true)
+        let executable = app.appendingPathComponent("Contents/MacOS/Psst")
+        try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: executable, withDestinationURL: URL(fileURLWithPath: "/usr/bin/true"))
         try files.createSymbolicLink(at: opt, withDestinationURL: keg)
-        let item = HomebrewLoginItem(app: app, home: root)!
-        if version == "0.1.0" { try item.enable() }
+        let item = HomebrewInstallation(app: app, home: root)!
+        if version == "0.1.0" {
+            original = item
+            try item.enable()
+            try Data("invalid plist".utf8).write(to: item.plist)
+            precondition(item.status == .notFound)
+            try item.enable()
+            monitor = item.watchUpgrades { replacements.append($0.path) }
+            precondition(monitor != nil)
+        }
         let data = try Data(contentsOf: item.plist)
         let job = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
         let args = job["ProgramArguments"] as! [String]
         precondition(job["RunAtLoad"] as? Bool == true && args.first == "/usr/bin/open")
         precondition(URL(fileURLWithPath: args.last!).resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path)
+        precondition(item.status == .enabled)
+        if version != "0.1.0" {
+            let expected = version == "0.1.1" ? 1 : 2
+            let deadline = Date().addingTimeInterval(2)
+            while replacements.count < expected && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            precondition(replacements.count == expected && replacements.last == app.resolvingSymlinksInPath().path)
+        }
         if version == "0.1.1" {
+            // Re-arm the old instance after a failed launch, then update an unrelated formula.
+            monitor?.cancel()
+            monitor = original!.watchUpgrades { replacements.append($0.path) }
+            try Data().write(to: root.appendingPathComponent("opt/unrelated"))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            precondition(replacements.count == 1)
+        } else if version == "0.1.2" {
+            try files.removeItem(at: executable)
+            precondition(item.status == .notFound)
             try item.disable()
             precondition(!files.fileExists(atPath: item.plist.path))
         }
@@ -271,7 +303,7 @@ enum PsstChecks {
                          median, p95, maxMs, samples.count, apps.count))
             precondition(p95 < 1.0, String(format: "200-app filter p95 %.3f ms exceeded 1.0 ms budget", p95))
         } else if CommandLine.arguments.contains("--settings-self-check") {
-            try checkLoginUpgrade()
+            try checkHomebrewUpgrade()
             checkSettingsActivation()
             print("Settings keyboard and accessibility activation checks passed")
         } else if CommandLine.arguments.contains("--self-check") {

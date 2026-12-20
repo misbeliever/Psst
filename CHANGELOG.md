@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.2
+
+**Upgrading from 0.1.0 or 0.1.1?** Quit Psst before upgrading, then run `psst` for the Homebrew formula or open Psst from Applications for the cask. macOS may ask you to choose **Open Anyway** again for the prebuilt app.
+
+- Starting with 0.1.2, a running formula install switches to the new build on future upgrades. A closed app stays closed. Updating unrelated packages won’t retry a failed restart.
+- The formula and cask now have separate app IDs so a cask upgrade won’t quit the new formula build. Both keep your existing settings and clipboard history.
+- Settings detects a broken Homebrew login item. Turn **Open at login** back on to repair it.
+
 ## v0.1.1
 
 **Open at login** now follows the Homebrew formula across upgrades. Psst uses Homebrew’s stable app path so removing the previous version no longer breaks automatic launch.

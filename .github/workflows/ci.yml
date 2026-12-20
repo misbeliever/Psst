@@ -15,3 +15,10 @@ jobs:
         run: ./build.sh
       - name: Run self-checks and search benchmark
         run: ./test.sh
+      - name: Check that the formula has a separate app ID and keeps existing preferences
+        run: |
+          plist=build/Psst.app/Contents/Info.plist
+          cask_id=$(plutil -extract CFBundleIdentifier raw "$plist")
+          HOMEBREW_FORMULA_PREFIX="$RUNNER_TEMP/Cellar/psst/test" ./build.sh
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "$cask_id.formula"
+          test "$(plutil -extract PsstDefaultsSuite raw "$plist")" = "$cask_id"

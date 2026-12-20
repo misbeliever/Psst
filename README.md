@@ -27,6 +27,8 @@ Requires **macOS 27 or later** on Apple silicon.
 
 **We recommend the Homebrew formula.** It builds Psst on your Mac using the Xcode Command Line Tools.
 
+Choose one install method. Both copies share settings and clipboard history, and running both can cause shortcut conflicts.
+
 ```sh
 brew install --formula misbeliever/tap/psst
 psst
@@ -37,7 +39,7 @@ psst
 
 ```sh
 brew install --cask misbeliever/tap/psst
-open -a Psst
+open /Applications/Psst.app
 ```
 
 Apple hasn’t notarized the prebuilt app. macOS may ask you to choose **Open Anyway** on first launch and again after updates. Continue only if you trust the copy you installed from the tap or the [official releases](https://github.com/misbeliever/Psst/releases).
@@ -55,10 +57,10 @@ If the button is missing, try opening Psst again, then return to Privacy & Secur
 <details>
 <summary>Update Psst</summary>
 
-- **Formula** — Quit Psst, run `brew upgrade --formula psst`, then run `psst`.
-- **Cask** — Run `brew upgrade --cask psst`. Homebrew asks a running copy of Psst to quit before replacing it. If it doesn’t reopen, run `open -a Psst`. macOS may ask for **Open Anyway** again.
+- **Formula** — Run `brew upgrade --formula psst`. A running Psst switches to the new build automatically. If Psst was closed, it stays closed.
+- **Cask** — Run `brew upgrade --cask psst`. Homebrew asks a running copy of Psst to quit before replacing it. If it doesn’t reopen, run `open /Applications/Psst.app`. macOS may ask for **Open Anyway** again.
 
-If you installed the original 0.1.0 or 0.1.1 cask, quit Psst manually before your next upgrade. Automatic quitting starts with the following upgrade.
+**Upgrading from 0.1.0 or 0.1.1?** Quit Psst manually before upgrading. If both copies are running, quit both. After upgrading, run `psst` for the formula or open Psst from Applications for the cask.
 
 If you used **Open at login** with the 0.1.0 formula, turn it on again after upgrading. Turn it off before uninstalling to remove Psst’s login agent.
 

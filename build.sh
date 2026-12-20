@@ -10,6 +10,12 @@ fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$cache"
 print -r -- "$PWD" > "$cache_stamp"
 cp Info.plist "$app/Contents/Info.plist"
+if [[ -n "${HOMEBREW_FORMULA_PREFIX:-}" ]]; then
+    # Keep cask quit events separate while preserving the original preferences domain.
+    id=$(plutil -extract CFBundleIdentifier raw Info.plist)
+    plutil -insert PsstDefaultsSuite -string "$id" "$app/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string "$id.formula" "$app/Contents/Info.plist"
+fi
 cp LICENSE NOTICE "$app/Contents/Resources/"
 icon_src="$PWD/Resources/MidnightPeek.png"
 icon_dst="$app/Contents/Resources/Psst.icns"

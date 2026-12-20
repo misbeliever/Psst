@@ -229,7 +229,7 @@ extension Launcher {
         let themeChanged = selection.theme != appearance.theme
         let slideChanged = selection.animateSelection != appearance.animateSelection
         appearance = selection
-        selection.save(to: .standard)
+        selection.save(to: .psst)
         applyAppearance()
         if settingsLoaded, settings.isVisible, !panel.isVisible {
             showSettingsPreview()

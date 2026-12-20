@@ -42,7 +42,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let statusMessage = NSTextField(wrappingLabelWithString: "")
 
     private let loginSwitch = ThemeSwitch()
-    private let homebrewLogin = HomebrewLoginItem(app: Bundle.main.bundleURL)
+    private let homebrewLogin = HomebrewInstallation(app: Bundle.main.bundleURL)
     private let loginInfo = NSTextField(wrappingLabelWithString: "Launch Psst automatically after restart.")
 
     private let clipboardSwitch = ThemeSwitch()
@@ -62,7 +62,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private var symbolicHotKeyToken: UnsafeMutableRawPointer?
     private var shortcut = LauncherShortcut.standard
     private var isRegistered = false
-    private var currentAppearance = LauncherAppearance(defaults: .standard)
+    private var currentAppearance = LauncherAppearance(defaults: .psst)
 
     init(update: @escaping (LauncherShortcut) -> Bool, updateAppearance: @escaping (LauncherAppearance) -> Void,
          clipboard: ClipboardHistory, updateClipboard: @escaping () -> Bool) {
@@ -406,10 +406,9 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         let wantsEnabled = loginSwitch.isOn
         let service = SMAppService.mainApp
         do {
-            if let homebrewLogin, wantsEnabled {
-                try homebrewLogin.enable()
-            } else if let homebrewLogin, homebrewLogin.status != .notRegistered {
-                try homebrewLogin.disable()
+            if let homebrewLogin {
+                if wantsEnabled { try homebrewLogin.enable() }
+                else { try homebrewLogin.disable() }
             } else if wantsEnabled {
                 try service.register()
             } else {
@@ -423,14 +422,16 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     }
 
     private func showOpenAtLoginState() {
-        let status = homebrewLogin?.status ?? .notRegistered
-        switch status == .notRegistered ? SMAppService.mainApp.status : status {
+        switch homebrewLogin?.status ?? SMAppService.mainApp.status {
         case .enabled:
             loginSwitch.isOn = true
             loginInfo.stringValue = "Psst will open automatically when you sign in."
         case .requiresApproval:
             loginSwitch.isOn = true
             loginInfo.stringValue = "Approve Psst in System Settings → Login Items."
+        case .notFound where homebrewLogin != nil:
+            loginSwitch.isOn = false
+            loginInfo.stringValue = "Login item is invalid. Turn it on to repair it."
         case .notRegistered, .notFound:
             loginSwitch.isOn = false
             loginInfo.stringValue = "Launch Psst automatically after restart."

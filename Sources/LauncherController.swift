@@ -52,7 +52,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     lazy var footerLeading = hintStack.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 16)
     lazy var footerTrailing = footer.trailingAnchor.constraint(equalTo: openTrigger.trailingAnchor, constant: 16)
 
-    var appearance = LauncherAppearance(defaults: .standard)
+    var appearance = LauncherAppearance(defaults: .psst)
     let icons = NSCache<NSURL, NSImage>()
     var paneIcons: [String: NSImage] = [:]
     lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -63,10 +63,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     var needsTableReload = true
     var resultsWarmForEmptyAppMode = false
     let runningApps = RunningAppsMonitor()
+    private var upgradeMonitor: DispatchSourceFileSystemObject?
     let hotKeys = GlobalHotKeyManager()
     var lastApplicationRefresh: TimeInterval = 0
     static let applicationRefreshInterval: TimeInterval = 30
-    var shortcut = UserDefaults.standard.data(forKey: "launcherShortcut")
+    var shortcut = UserDefaults.psst.data(forKey: "launcherShortcut")
         .flatMap { try? JSONDecoder().decode(LauncherShortcut.self, from: $0) } ?? .standard
     let clipboard = ClipboardHistory()
     var showingClipboard = false
@@ -88,7 +89,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     let measure = CommandLine.arguments.contains("--measure")
     let positionKey = "launcherTopLeft"
     static let historyKey = "launcherHistory"
-    var history = UserDefaults.standard.data(forKey: Launcher.historyKey)
+    var history = UserDefaults.psst.data(forKey: Launcher.historyKey)
         .flatMap { try? JSONDecoder().decode(LauncherHistory.self, from: $0) } ?? LauncherHistory()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -142,8 +143,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
         hotKeys.onMainPressed = { [weak self] receivedAt in self?.toggle(receivedAt: receivedAt) }
         hotKeys.onClipboardPressed = { [weak self] in self?.openClipboard() }
-        if hotKeys.install() { _ = hotKeys.registerMain(shortcut) }
-        _ = registerClipboardShortcut()
+        registerHotKeys()
+        watchHomebrewUpgrades()
 
         runningApps.onLaunch = { [weak self] url, app in
             guard let self else { return }
@@ -159,6 +160,34 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
         runningApps.start()
         refreshApplications(force: true)
+    }
+
+    private func registerHotKeys() {
+        if hotKeys.install() { _ = hotKeys.registerMain(shortcut) }
+        _ = registerClipboardShortcut()
+    }
+
+    private func watchHomebrewUpgrades() {
+        upgradeMonitor = HomebrewInstallation(app: Bundle.main.bundleURL)?.watchUpgrades { [weak self] app in
+            guard let self, let bundle = Bundle(url: app),
+                  bundle.bundleIdentifier == Bundle.main.bundleIdentifier else { return }
+            self.upgradeMonitor?.cancel()
+            self.hotKeys.unregisterAll()
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            config.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: app, configuration: config) { running, error in
+                DispatchQueue.main.async {
+                    if running != nil {
+                        NSApp.terminate(nil)
+                    } else {
+                        self.registerHotKeys()
+                        self.watchHomebrewUpgrades()
+                        if let error { NSApp.presentError(error) }
+                    }
+                }
+            }
+        }
     }
 
     private func refreshRunningIndicators() {
@@ -192,7 +221,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         if hotKeys.isMainRegistered, candidate.conflicts(with: shortcut) { return true }
         guard let data = try? JSONEncoder().encode(candidate), hotKeys.registerMain(candidate) else { return false }
         shortcut = candidate
-        UserDefaults.standard.set(data, forKey: "launcherShortcut")
+        UserDefaults.psst.set(data, forKey: "launcherShortcut")
         return true
     }
 
@@ -213,6 +242,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        upgradeMonitor?.cancel()
         runningApps.stop()
         hotKeys.unregisterAll()
         clipboard.stop()
@@ -240,7 +270,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         prepareForPresentation(clipboardMode: clipboardMode)
         let tResults = measure ? GetCurrentEventTime() : 0
         let screens = NSScreen.screens
-        let savedPosition = UserDefaults.standard.array(forKey: positionKey) as? [Double]
+        let savedPosition = UserDefaults.psst.array(forKey: positionKey) as? [Double]
         var targetOrigin: NSPoint?
         if let savedPosition, savedPosition.count == 2, savedPosition.allSatisfy(\.isFinite),
            let screen = screens.first(where: {
@@ -372,7 +402,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let frame = panel.frame
         guard let lastOrigin = panel.lastDragOrigin, lastOrigin != frame.origin else { return }
         panel.lastDragOrigin = frame.origin
-        UserDefaults.standard.set([Double(frame.minX), Double(frame.maxY)], forKey: positionKey)
+        UserDefaults.psst.set([Double(frame.minX), Double(frame.maxY)], forKey: positionKey)
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -695,7 +725,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         resultsWarmForEmptyAppMode = false
         if !panel.isVisible { scheduleOffscreenPrepare() }
         if let data = try? JSONEncoder().encode(history) {
-            UserDefaults.standard.set(data, forKey: Self.historyKey)
+            UserDefaults.psst.set(data, forKey: Self.historyKey)
         }
     }
 }

@@ -16,7 +16,7 @@ final class ClipboardHistory {
     var didChange: (() -> Void)?
     var isEnabled: Bool { defaults.bool(forKey: Self.enabledKey) }
 
-    init(defaults: UserDefaults = .standard, pasteboard: @escaping () -> NSPasteboard = { .general }) {
+    init(defaults: UserDefaults = .psst, pasteboard: @escaping () -> NSPasteboard = { .general }) {
         self.defaults = defaults
         self.pasteboard = pasteboard
         entries = defaults.stringArray(forKey: Self.entriesKey) ?? []
