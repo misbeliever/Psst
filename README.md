@@ -1,59 +1,48 @@
 <p align="center">
-  <img src="Resources/MidnightPeek.png" alt="" width="88">
-</p>
-
-<h1 align="center">Psst</h1>
-
-<p align="center">
-  A quiet keyboard launcher for macOS.
+  <img src="Resources/psst.svg" width="100%" alt="Psst — a quiet keyboard launcher for macOS. Type disp for Displays or trml for Terminal.">
 </p>
 
 <p align="center">
-  <img src="Resources/screenshots/launcher-mocha.png" alt="Psst showing apps that match “st” in the Mocha theme" width="600">
+  <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Space</kbd> → Type a few letters → <kbd>Return</kbd>
 </p>
 
-Press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Space</kbd>, type a few letters, then press <kbd>Return</kbd> to open an app or a System Settings pane. If the app is already running, Psst switches to it.
+<p align="center">
+  Open an app, switch to a running one, or jump straight to System Settings.<br>
+  Psst remembers what you pick for each search.
+</p>
 
-Try `trml` for Terminal or `disp` for [Displays](Resources/screenshots/launcher-frappe-settings.png). Psst remembers which results you pick for each search.
+<p align="center">
+  <img src="Resources/screenshots/launcher-mocha.png" width="560" alt="Psst in Catppuccin Mocha showing six results for “st”, with Startup Manager selected.">
+</p>
 
-## Make it yours
-
-Press <kbd>⌘</kbd> <kbd>,</kbd> to open [Settings](Resources/screenshots/settings-mocha.png). Change the shortcut, switch to [compact mode](Resources/screenshots/launcher-latte-compact.png), or choose a Catppuccin theme.
-
-Clipboard history is off by default. Turn it on to keep up to 50 text clips on your Mac and recall them with <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd>.
+<p align="center">
+  <a href="Resources/screenshots/launcher-latte-compact.png">Compact mode</a> ·
+  <a href="Resources/screenshots/launcher-frappe-settings.png">System Settings search</a> ·
+  <a href="Resources/screenshots/settings-mocha.png">Settings</a>
+</p>
 
 ## Install
 
-Requires an Apple silicon Mac running macOS 27 or later. Choose one Homebrew install.
+Requires **macOS 27 or later** on Apple silicon.
 
-### Build locally
-
-With the Xcode Command Line Tools installed, Homebrew compiles Psst on your Mac.
+Homebrew builds Psst locally with the Xcode Command Line Tools.
 
 ```sh
 brew install --formula misbeliever/tap/psst
 psst
 ```
 
-Run `psst` to launch it from Homebrew’s directory. Update with `brew upgrade --formula psst`.
-
-### Download the app
-
-The cask installs the prebuilt app in Applications.
+<details>
+<summary>Install the prebuilt app in Applications instead</summary>
 
 ```sh
 brew install --cask misbeliever/tap/psst
 open -a Psst
 ```
 
-Psst isn't notarized by Apple. If macOS says **“Psst.app” Not Opened**, follow the steps below.
-
-<details>
-<summary>Open Psst for the first time</summary>
+Apple hasn’t notarized Psst. If macOS shows this warning, continue only if you trust the copy you installed from the tap or the [official releases](https://github.com/misbeliever/Psst/releases).
 
 <img src="Resources/screenshots/first-launch.png" alt="macOS says Apple could not verify Psst.app and offers Move to Trash or Done" width="278">
-
-Only continue if you trust the copy you installed from this tap or the [official releases](https://github.com/misbeliever/Psst/releases).
 
 1. Click **Done**.
 2. Open **System Settings → Privacy & Security** and scroll down to **Security**.
@@ -63,11 +52,26 @@ If the button is missing, try opening Psst again, then return to Privacy & Secur
 
 </details>
 
-Update with `brew upgrade --cask psst`.
+<details>
+<summary>Update Psst</summary>
 
-### Development
+- **Local build** — `brew upgrade --formula psst`. Run `psst` to launch it.
+- **Prebuilt app** — `brew upgrade --cask psst`.
 
-Requires macOS 27 or later and the Xcode Command Line Tools.
+If you used **Open at login** with the 0.1.0 formula, turn it on again after upgrading. Turn it off before uninstalling to remove Psst’s login agent.
+
+</details>
+
+## Make it yours
+
+Press <kbd>⌘</kbd> <kbd>,</kbd> in Psst to change the shortcut, switch layouts, or choose a Catppuccin theme.
+
+**Clipboard history is off by default.** Enable it to keep up to 50 text clips on your Mac. Press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> to find one.
+
+<details>
+<summary>Build and test from source</summary>
+
+Psst uses Swift and AppKit with no third-party dependencies. You’ll need macOS 27 or later and the Xcode Command Line Tools.
 
 ```sh
 git clone https://github.com/misbeliever/Psst.git
@@ -78,4 +82,11 @@ open build/Psst.app
 
 Run `./test.sh` for self-checks and the search benchmark.
 
-[Changelog](CHANGELOG.md) · [Design](DESIGN.md) · [Roadmap](ROADMAP.md) · [GPL-3.0-only](LICENSE) · [Branding](NOTICE)
+</details>
+
+---
+
+<p align="center">
+  <a href="CHANGELOG.md">Changelog</a> · <a href="DESIGN.md">Design</a> · <a href="ROADMAP.md">Roadmap</a><br>
+  <a href="LICENSE">GPL-3.0-only</a> · <a href="NOTICE">Branding</a>
+</p>

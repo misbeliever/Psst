@@ -42,6 +42,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let statusMessage = NSTextField(wrappingLabelWithString: "")
 
     private let loginSwitch = ThemeSwitch()
+    private let homebrewLogin = HomebrewLoginItem(app: Bundle.main.bundleURL)
     private let loginInfo = NSTextField(wrappingLabelWithString: "Launch Psst automatically after restart.")
 
     private let clipboardSwitch = ThemeSwitch()
@@ -405,7 +406,11 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         let wantsEnabled = loginSwitch.isOn
         let service = SMAppService.mainApp
         do {
-            if wantsEnabled {
+            if let homebrewLogin, wantsEnabled {
+                try homebrewLogin.enable()
+            } else if let homebrewLogin, homebrewLogin.status != .notRegistered {
+                try homebrewLogin.disable()
+            } else if wantsEnabled {
                 try service.register()
             } else {
                 try service.unregister()
@@ -413,13 +418,13 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
             showOpenAtLoginState()
         } catch {
             showOpenAtLoginState()
-            loginInfo.stringValue = "Couldn’t update login item. Move Psst to Applications and try again."
+            loginInfo.stringValue = "Couldn’t update login item. \(error.localizedDescription)"
         }
     }
 
     private func showOpenAtLoginState() {
-        let status = SMAppService.mainApp.status
-        switch status {
+        let status = homebrewLogin?.status ?? .notRegistered
+        switch status == .notRegistered ? SMAppService.mainApp.status : status {
         case .enabled:
             loginSwitch.isOn = true
             loginInfo.stringValue = "Psst will open automatically when you sign in."

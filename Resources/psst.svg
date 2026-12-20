@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" width="1200" height="480" role="img" aria-labelledby="title description">
+  <title id="title">Psst</title>
+  <desc id="description">A quiet keyboard launcher for macOS. Find Displays with disp, or Terminal with trml.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#080d25"/><stop offset=".55" stop-color="#1b2451"/><stop offset="1" stop-color="#564774"/>
+    </linearGradient>
+    <radialGradient id="dusk" cx=".73" cy=".98" r=".72" gradientTransform="translate(0 -.3) scale(1 1.3)">
+      <stop stop-color="#ffbb91"/><stop offset=".21" stop-color="#e789ad"/><stop offset=".47" stop-color="#795ecb"/>
+      <stop offset=".77" stop-color="#41479c" stop-opacity=".55"/><stop offset="1" stop-color="#172045" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x2=".95" y2="1">
+      <stop stop-color="#343458"/><stop offset="1" stop-color="#1a1b37"/>
+    </linearGradient>
+    <linearGradient id="light"><stop stop-color="#c5e1ff" stop-opacity="0"/><stop offset="1" stop-color="#d8eaff"/></linearGradient>
+    <path id="star" d="M0 -8 Q.4 0 7 0 Q.4 0 0 8 Q-.4 0 -7 0 Q-.4 0 0 -8" fill="#fff8eb"/>
+    <filter id="shadow" x="-.3" y="-.5" width="1.6" height="2"><feDropShadow dy="18" stdDeviation="22" flood-color="#080c2a" flood-opacity=".5"/></filter>
+    <clipPath id="frame"><rect width="1200" height="480" rx="28"/></clipPath>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill:#faf8ff }
+    .displays { opacity:0 }
+    @media (prefers-reduced-motion:no-preference) {
+      .displays { animation:first 4800ms linear }
+      .terminal { animation:second 4800ms linear }
+      .query { animation:typing 4800ms steps(4,end) }
+      .eyes { transform-origin: 0 44px; animation:blink 4800ms cubic-bezier(.77,0,.175,1) }
+      .meteor { animation:shoot 4800ms linear }
+    }
+    @keyframes first { 0%,40% {opacity:1} 44%,100% {opacity:0} }
+    @keyframes second { 0%,44% {opacity:0} 48%,100% {opacity:1} }
+    @keyframes typing {
+      0% {clip-path:inset(0 100% 0 0) fill-box} 12%,43% {clip-path:inset(0 0 0 0) fill-box}
+      44% {clip-path:inset(0 100% 0 0) fill-box} 56%,100% {clip-path:inset(0 0 0 0) fill-box}
+    }
+    @keyframes blink { 0%,38%,44%,100% {transform:scaleY(1)} 41% {transform:scaleY(.12)} }
+    @keyframes shoot { 0%,55% {opacity:0;transform:translate(150px,-65px)} 62% {opacity:1} 72%,100% {opacity:0;transform:translate(-170px,74px)} }
+  </style>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="480" fill="url(#sky)"/>
+    <rect width="1200" height="480" fill="url(#dusk)"/>
+    <path d="M49 85h1m63 -38h1m123 22h1m124 47h1m40 -58h1m104 113h1m-47 99h1m-403 -4h1m288 -24h1m117 125h1m-375 2h1m481 -263h1m38 -67h1m58 74h1m128 -56h1m83 38h1m128 -44h1m119 84h1m-18 152h1" stroke="#d3dafa" stroke-width="2.6" stroke-linecap="round" opacity=".65"/>
+    <use href="#star" x="172" y="86"/><use href="#star" x="456" y="177"/><use href="#star" x="745" y="82"/><use href="#star" x="1130" y="96"/>
+    <path d="M544 69a26 26 0 1 0 32 34 31 31 0 1 1 -32 -34" fill="#ffebce"/>
+    <g class="meteor" opacity="0"><path d="M512 110l136 -59" stroke="url(#light)" stroke-width="2" transform="rotate(180 580 80.5)"/></g>
+    <path fill="#55468a" d="M0 419L165 368 255 391 403 345 491 378 538 373 665 412 780 417 956 382 1034 401 1200 342V480H0Z"/>
+    <path fill="#292b5e" d="M0 336L73 359 103 358 210 403 308 395 425 413 534 400 705 436 876 437 1030 407 1200 393V480H0Z"/>
+    <path fill="#121837" d="M0 381Q133 385 261 434T633 448Q835 468 1000 432T1200 371V480H0Z"/>
+    <path fill="#0b1027" d="M0 423Q100 391 304 449T686 468Q1029 476 1200 426V480H0Z"/>
+    <text x="84" y="216" font-size="136" font-weight="750" letter-spacing="-3">Psst</text>
+    <text x="91" y="284" font-size="39" letter-spacing="-.8">A quiet keyboard<tspan x="91" dy="47">launcher for macOS.</tspan></text>
+    <g transform="translate(949 92)">
+      <path fill="#fff9ee" d="M4 67C5 59 8 53 12 48C10 27 15 0 22 0C28 0 35 12 39 20Q50 15 61 20C65 12 72 0 78 0C85 0 90 27 88 48Q94 57 96 67Z"/>
+      <g class="eyes" fill="#131831"><circle cx="35" cy="44" r="9"/><circle cx="65" cy="44" r="9"/></g>
+    </g>
+    <g transform="translate(535 156)" filter="url(#shadow)">
+      <rect width="580" height="205" rx="30" fill="url(#glass)" stroke="#d9d4ff" stroke-opacity=".48" stroke-width="2"/>
+      <g stroke="#c7cbea" stroke-width="4" fill="none" stroke-linecap="round">
+        <circle cx="47" cy="44" r="13"/><path d="M57 54l10 10"/>
+      </g>
+      <rect x="14" y="89" width="552" height="102" rx="19" fill="#b9acff" fill-opacity=".19"/>
+      <g fill="#e2deff" stroke="#e2deff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M534 128v13H507m9 -9 -9 9 9 9" fill="none"/>
+      </g>
+      <g class="displays">
+        <text class="query" x="90" y="58" font-size="37" style="font-family:monospace">disp</text>
+        <rect x="36" y="111" width="60" height="59" rx="14" fill="#5397f6"/>
+        <path d="M46 124h40v26H46zM66 150v7m-9 0h18" stroke="white" fill="none" stroke-width="3"/>
+        <text x="116" y="137" font-size="31" font-weight="600">Displays</text>
+        <text x="116" y="166" font-size="22" fill-opacity=".76">System Settings</text>
+      </g>
+      <g class="terminal">
+        <text class="query" x="90" y="58" font-size="37" style="font-family:monospace">trml</text>
+        <rect x="36" y="111" width="60" height="59" rx="14" fill="#131426" stroke="#a4a8c6" stroke-width="2"/>
+        <path d="M49 127l12 12 -12 12m16 0h15" stroke="#fff" fill="none" stroke-width="4" stroke-linecap="round"/>
+        <text x="116" y="137" font-size="31" font-weight="600">Terminal</text>
+        <text x="116" y="166" font-size="22" fill-opacity=".76">macOS · Utilities</text>
+      </g>
+    </g>
+  </g>
+</svg>
