@@ -672,28 +672,35 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     @objc func openSelection() {
         guard pendingLaunchID == nil, results.indices.contains(table.selectedRow) else { return }
         let selected: Application
-        switch results[table.selectedRow] {
+        let result = results[table.selectedRow]
+        let query = search.stringValue
+        switch result {
         case let .application(app): selected = app
         case let .systemSetting(pane):
             dismiss()
-            if !NSWorkspace.shared.open(pane.url) {
+            if NSWorkspace.shared.open(pane.url) {
+                recordPick(result, query: query)
+            } else {
                 if !panel.isVisible { toggleFromMenu() }
                 showTransientError("Couldn’t open \(pane.name)")
             }
             return
-        case .settings: showSettings(); return
-        case .clipboardHistory: openClipboard(); return
+        case .settings:
+            recordPick(result, query: query)
+            showSettings()
+            return
+        case .clipboardHistory:
+            recordPick(result, query: query)
+            openClipboard()
+            return
         case let .clipboardEntry(text):
             if clipboard.copy(text) { dismiss() }
             else { showTransientError("Couldn’t copy this entry") }
             return
         }
-        let query = search.stringValue
         dismiss()
-        if let running = runningApplication(for: selected), running.activate(options: []) {
-            recordPick(selected, query: query)
-            return
-        }
+        // Running apps go through openApplication too: it sends the reopen event a Dock click does,
+        // so an app with no open windows can show one.
         let launchID = UUID()
         pendingLaunchID = launchID
         let configuration = NSWorkspace.OpenConfiguration()
@@ -710,7 +717,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let isCurrent = pendingLaunchID == id
         if isCurrent { pendingLaunchID = nil }
         guard let error else {
-            recordPick(app, query: query)
+            recordPick(.application(app), query: query)
             return
         }
         guard isCurrent else { return }
@@ -720,8 +727,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         showTransientError(error.localizedDescription)
     }
 
-    private func recordPick(_ app: Application, query: String) {
-        history.record(app, for: query)
+    private func recordPick(_ result: LauncherResult, query: String) {
+        history.record(result, for: query)
         resultsWarmForEmptyAppMode = false
         if !panel.isVisible { scheduleOffscreenPrepare() }
         if let data = try? JSONEncoder().encode(history) {

@@ -379,7 +379,7 @@ extension Launcher {
             title = "CLIPBOARD HISTORY"
         } else if !query.isEmpty {
             title = "RESULTS"
-        } else if !history.isEmpty {
+        } else if history.hasRecentApplications {
             title = "RECENT"
         } else {
             title = "APPLICATIONS"

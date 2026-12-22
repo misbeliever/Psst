@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.3
+
+- **Switch** now asks a running app to reopen, as clicking it in the Dock does, so an app with no open windows can show one.
+- System Settings panes, Psst Settings, and Clipboard History now learn from your picks, like apps do.
+
 ## v0.1.2
 
 **Upgrading from 0.1.0 or 0.1.1?** Quit Psst before upgrading, then run `psst` for the Homebrew formula or open Psst from Applications for the cask. macOS may ask you to choose **Open Anyway** again for the prebuilt app.

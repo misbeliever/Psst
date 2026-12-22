@@ -387,6 +387,20 @@ enum PsstChecks {
             precondition(LauncherResult.search("tv", applications: [tv], history: tvHistory) == [.application(tv)])
             tvHistory.record(tv, for: "tv")
             precondition(LauncherResult.search("TV", applications: tvApps, history: tvHistory).first == .application(tv))
+            var paneHistory = LauncherHistory()
+            let displays = LauncherResult.search("displays", applications: []).first!
+            let discord = Application(name: "Discord", url: URL(fileURLWithPath: "/Applications/Discord.app"))
+            precondition(LauncherResult.search("dis", applications: [discord]).first == .application(discord))
+            paneHistory.record(displays, for: "dis")
+            precondition(!paneHistory.hasRecentApplications)
+            precondition(LauncherResult.search("dis", applications: [discord], history: paneHistory).first == displays)
+            for result in [LauncherResult.settings, .clipboardHistory] {
+                var commandHistory = LauncherHistory()
+                let app = Application(name: "\(result.name) Helper", url: URL(fileURLWithPath: "/Helper.app"))
+                commandHistory.record(result, for: result.name)
+                commandHistory.record(result, for: result.name)
+                precondition(LauncherResult.search(result.name, applications: [app], history: commandHistory).first == result)
+            }
             let utility = Application(name: "Terminal", url: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
             precondition(utility.location == "macOS · Utilities")
             precondition(LauncherShortcut.standard.displayName == "⌃⌥Space")

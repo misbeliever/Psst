@@ -8,10 +8,16 @@ struct LauncherHistory: Codable {
 
     private var picks: [Pick] = []
 
-    var isEmpty: Bool { picks.isEmpty }
+    // Only app picks are file paths, and only apps are listed by recency.
+    var hasRecentApplications: Bool { picks.contains { $0.path.hasPrefix("/") } }
 
     mutating func record(_ app: Application, for query: String) {
-        picks.append(Pick(query: Self.queryKey(query), path: app.url.path))
+        record(.application(app), for: query)
+    }
+
+    mutating func record(_ result: LauncherResult, for query: String) {
+        guard let key = result.historyKey else { return }
+        picks.append(Pick(query: Self.queryKey(query), path: key))
         if picks.count > 200 { picks.removeFirst(picks.count - 200) }
     }
 
@@ -59,6 +65,17 @@ enum LauncherResult: Equatable {
         }
     }
 
+    // Stored in LauncherHistory's "path" field. App keys stay plain paths so saved history still applies.
+    var historyKey: String? {
+        switch self {
+        case let .application(app): app.url.path
+        case let .systemSetting(pane): pane.url.absoluteString
+        case .settings: "psst:settings"
+        case .clipboardHistory: "psst:clipboard"
+        case .clipboardEntry: nil
+        }
+    }
+
     private var appPath: String? {
         guard case let .application(app) = self else { return nil }
         return app.url.path
@@ -82,23 +99,30 @@ enum LauncherResult: Equatable {
         var matches: [(result: Self, rank: Int, picks: Int)] = []
         matches.reserveCapacity(16)
 
+        func add(_ result: Self, rank: Int) {
+            guard !preferences.counts.isEmpty, let key = result.historyKey else {
+                matches.append((result, rank, 0))
+                return
+            }
+            let effectiveRank = preferences.preferredPath == key ? -1 : rank
+            matches.append((result, effectiveRank, preferences.counts[key] ?? 0))
+        }
+
         for app in applications {
             guard app.name.utf8.count >= compiled.compactASCII.count else { continue }
             if let rank = Self.rank(indexed: app.indexedName, query: compiled) {
-                let path = app.url.path
-                let effectiveRank = preferences.preferredPath == path ? -1 : rank
-                matches.append((.application(app), effectiveRank, preferences.counts[path] ?? 0))
+                add(.application(app), rank: rank)
             }
         }
         if let rank = Self.rank(indexed: Self.settingsIndexedName, query: compiled) {
-            matches.append((.settings, rank, 0))
+            add(.settings, rank: rank)
         }
         if let rank = Self.rank(indexed: Self.clipboardIndexedName, query: compiled) {
-            matches.append((.clipboardHistory, rank, 0))
+            add(.clipboardHistory, rank: rank)
         }
         for entry in Self.indexedPanes {
             if let rank = Self.rank(pane: entry, query: compiled) {
-                matches.append((.systemSetting(entry.pane), rank, 0))
+                add(.systemSetting(entry.pane), rank: rank)
             }
         }
 
