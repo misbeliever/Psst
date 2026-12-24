@@ -167,8 +167,9 @@ final class LauncherResultCell: NSTableCellView {
             name.stringValue = nameText
             return
         }
+        let unmatchedFont = NSFont.systemFont(ofSize: nameFont.pointSize, weight: .regular)
         let attributed = NSMutableAttributedString(string: nameText,
-                                                   attributes: [.font: nameFont, .foregroundColor: palette.text])
+                                                   attributes: [.font: unmatchedFont, .foregroundColor: palette.muted])
         let matchFont = NSFont.systemFont(ofSize: nameFont.pointSize, weight: .bold)
         for range in matchedRanges {
             attributed.addAttributes([.foregroundColor: palette.accentText, .font: matchFont], range: range)

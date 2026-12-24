@@ -10,6 +10,7 @@
 - Expanded mode now shows a quiet `↵` marker on the selected row instead of repeating the footer’s **Open** / **Switch** action badge.
 - The **Change…** and **Clear** buttons in Settings now match the active theme instead of using stock macOS button styling.
 - Tightened selected-row corner radii to stay concentric with the launcher panel, and widened Settings theme swatch spacing so labels don’t crowd.
+- Matched letters now stand out more clearly against unmatched characters while searching, and nested app folders use consistent `Applications · Folder` subtitles.
 
 ## v0.1.4
 

@@ -59,9 +59,15 @@ struct Application: Equatable {
 
     var location: String {
         let folder = url.deletingLastPathComponent()
-        if folder.path == "/Applications" { return "Applications" }
-        if folder.path == "/System/Applications" { return "macOS · Applications" }
-        if folder.path.hasPrefix("/System/Applications/") { return "macOS · \(folder.lastPathComponent)" }
-        return (folder.path as NSString).abbreviatingWithTildeInPath
+        let path = folder.path
+        if path == "/Applications" { return "Applications" }
+        if path.hasPrefix("/Applications/") { return "Applications · \(folder.lastPathComponent)" }
+        if path == "/System/Applications" { return "macOS · Applications" }
+        if path.hasPrefix("/System/Applications/") { return "macOS · \(folder.lastPathComponent)" }
+        if path == "/System/Library/CoreServices" { return "macOS" }
+        if path.hasPrefix("/System/Library/CoreServices/") { return "macOS · \(folder.lastPathComponent)" }
+        let abbreviated = (path as NSString).abbreviatingWithTildeInPath
+        if abbreviated.hasPrefix("~/Applications/") { return "~/Applications · \(folder.lastPathComponent)" }
+        return abbreviated
     }
 }

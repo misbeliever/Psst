@@ -841,6 +841,12 @@ enum PsstChecks {
             }
             let utility = Application(name: "Terminal", url: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"))
             precondition(utility.location == "macOS · Utilities")
+            let nested = Application(name: "SteelSeries GG", url: URL(fileURLWithPath: "/Applications/SteelSeries GG/SteelSeries GG.app"))
+            precondition(nested.location == "Applications · SteelSeries GG")
+            let finder = Application(name: "Finder", url: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app"))
+            precondition(finder.location == "macOS")
+            let coreApp = Application(name: "Keychain Access", url: URL(fileURLWithPath: "/System/Library/CoreServices/Applications/Keychain Access.app"))
+            precondition(coreApp.location == "macOS · Applications")
             precondition(LauncherShortcut.standard.displayName == "⌃⌥Space")
             precondition(LauncherShortcut.standard.keyParts == ["⌃", "⌥", "Space"])
             let ctrlSpaceEvent = NSEvent.keyEvent(
