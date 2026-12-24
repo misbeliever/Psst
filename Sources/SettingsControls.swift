@@ -57,6 +57,111 @@ class SettingsButton: NSButton {
     override func accessibilityValue() -> Any? { state.rawValue }
 }
 
+final class ThemePushButton: SettingsButton {
+    var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
+    var isWindowActive = true { didSet { if oldValue != isWindowActive { needsDisplay = true } } }
+    var isAccent = false { didSet { if oldValue != isAccent { needsDisplay = true } } }
+    var isCompact = false { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+    private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
+
+    override var title: String {
+        didSet { invalidateIntrinsicContentSize(); needsDisplay = true }
+    }
+
+    override var isEnabled: Bool {
+        didSet { needsDisplay = true }
+    }
+
+    private var labelFont: NSFont {
+        .systemFont(ofSize: isCompact ? 11.5 : 12, weight: .medium)
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let size = (title as NSString).size(withAttributes: [.font: labelFont])
+        let horizontalPadding: CGFloat = isCompact ? 10 : 13
+        let minWidth: CGFloat = isCompact ? 52 : 76
+        return NSSize(width: max(minWidth, ceil(size.width) + horizontalPadding * 2),
+                      height: isCompact ? 22 : 26)
+    }
+
+    init(title: String, isCompact: Bool = false) {
+        self.isCompact = isCompact
+        super.init(frame: .zero)
+        setButtonType(.momentaryPushIn)
+        isBordered = false
+        self.title = title
+        focusRingType = .exterior
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func accessibilityValue() -> Any? { nil }
+
+    override func drawFocusRingMask() {
+        let radius: CGFloat = isCompact ? 6 : 7
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited],
+            owner: self, userInfo: nil
+        ))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let contrast = DisplayOptions.increaseContrast()
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let radius: CGFloat = isCompact ? 6 : 7
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+
+        let fill: NSColor
+        let border: NSColor
+        let textColor: NSColor
+        if isAccent {
+            let accent = theme.accentColor(windowActive: isWindowActive, appearance: effectiveAppearance)
+            let fillAlpha: CGFloat = isLight
+                ? (isWindowActive ? (isHighlighted ? 0.28 : 0.20) : 0.12)
+                : (isWindowActive ? (isHighlighted ? 0.34 : 0.24) : 0.15)
+            fill = accent.withAlphaComponent(fillAlpha)
+            border = accent.withAlphaComponent(contrast ? 0.85 : (isWindowActive ? 0.52 : 0.30))
+            textColor = theme.selectedPalette.text.withAlphaComponent(isWindowActive ? 1.0 : 0.82)
+        } else {
+            if isLight {
+                let alpha: CGFloat = isHighlighted ? 0.92 : (hovered ? 0.84 : 0.72)
+                fill = palette.surface0.withAlphaComponent(alpha)
+                border = palette.border.withAlphaComponent(contrast ? 0.72 : (hovered || isHighlighted ? 0.58 : 0.40))
+            } else {
+                let alpha: CGFloat = isHighlighted ? 0.16 : (hovered ? 0.12 : 0.08)
+                fill = NSColor.white.withAlphaComponent(alpha)
+                border = NSColor.white.withAlphaComponent(contrast ? 0.38 : (hovered || isHighlighted ? 0.26 : 0.15))
+            }
+            textColor = palette.text.withAlphaComponent(isEnabled ? (isWindowActive ? 1.0 : 0.78) : 0.45)
+        }
+
+        fill.setFill()
+        path.fill()
+        border.setStroke()
+        path.lineWidth = contrast ? 1.25 : 1
+        path.stroke()
+
+        let attributed = NSAttributedString(string: title, attributes: [.font: labelFont, .foregroundColor: textColor])
+        let textSize = attributed.size()
+        let textOrigin = NSPoint(x: bounds.midX - textSize.width / 2, y: bounds.midY - textSize.height / 2)
+        attributed.draw(at: textOrigin)
+    }
+}
+
 final class ThemeSwitch: SettingsButton {
     var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
     var isWindowActive = true { didSet { if oldValue != isWindowActive { needsDisplay = true } } }

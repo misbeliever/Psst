@@ -37,7 +37,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let selectionSlideSwitch = ThemeSwitch()
 
     private let shortcutKeysStack = NSStackView()
-    let recordButton = NSButton(title: "Change…", target: nil, action: nil)
+    let recordButton = ThemePushButton(title: "Change…")
     private let statusDot = RunningDotView()
     private let statusMessage = NSTextField(wrappingLabelWithString: "")
 
@@ -47,7 +47,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
     private let clipboardSwitch = ThemeSwitch()
     private let clipboardInfo = NSTextField(wrappingLabelWithString: "")
-    private let clearClipboardButton = NSButton(title: "Clear", target: nil, action: nil)
+    private let clearClipboardButton = ThemePushButton(title: "Clear", isCompact: true)
 
     private let update: (LauncherShortcut) -> Bool
     private let updateAppearance: (LauncherAppearance) -> Void
@@ -193,7 +193,6 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
         recordButton.target = self
         recordButton.action = #selector(beginRecording)
-        recordButton.bezelStyle = .rounded
         recordButton.setAccessibilityLabel("Change global shortcut")
 
         let shortcutRight = NSStackView(views: [shortcutKeysStack, recordButton])
@@ -227,8 +226,6 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
         clearClipboardButton.target = self
         clearClipboardButton.action = #selector(clearClipboardHistory)
-        clearClipboardButton.bezelStyle = .rounded
-        clearClipboardButton.controlSize = .small
         clearClipboardButton.setAccessibilityLabel("Clear clipboard history")
 
         clipboardSwitch.target = self
@@ -376,6 +373,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         selectionSlideSwitch.isWindowActive = active
         loginSwitch.isWindowActive = active
         clipboardSwitch.isWindowActive = active
+        recordButton.isWindowActive = active
+        clearClipboardButton.isWindowActive = active
     }
 
     @objc private func selectThemeSwatch(_ sender: ThemeSwatchButton) {
@@ -496,6 +495,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         selectionSlideSwitch.theme = theme
         loginSwitch.theme = theme
         clipboardSwitch.theme = theme
+        recordButton.theme = theme
+        clearClipboardButton.theme = theme
         clearGlyph.contentTintColor = palette.muted
         solidGlyph.contentTintColor = palette.subtext
         opacitySliderCell.theme = theme
@@ -528,6 +529,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
             return
         }
         recordButton.title = "Cancel"
+        recordButton.isAccent = true
         statusDot.color = currentAppearance.theme.palette.accent
         statusMessage.stringValue = "Press any shortcut (e.g. ⌃Space, ⌘Space). Esc to cancel."
         symbolicHotKeyToken = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
@@ -566,6 +568,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         NSEvent.removeMonitor(monitor)
         self.monitor = nil
         recordButton.title = "Change…"
+        recordButton.isAccent = false
         showCurrentShortcut()
     }
 

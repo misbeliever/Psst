@@ -8,6 +8,7 @@
 - Changes to Increase Contrast, Reduce Motion, Reduce Transparency and the accent color apply right away. Turning on Reduce Motion no longer hides the selected row.
 - The smallest text is slightly larger, and the footer no longer repeats the Clipboard shortcut shown at the top.
 - Expanded mode now shows a quiet `↵` marker on the selected row instead of repeating the footer’s **Open** / **Switch** action badge.
+- The **Change…** and **Clear** buttons in Settings now match the active theme instead of using stock macOS button styling.
 
 ## v0.1.4
 
