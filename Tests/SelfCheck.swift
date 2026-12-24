@@ -323,7 +323,12 @@ private func checkLaunching() throws {
     launcher.updateResults()
     precondition(!launcher.table.acceptsFirstResponder, "Clicking a row must leave typing in the search field")
 
-    func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    // The hidden panel updates on the next main loop pass, which can take a while on a busy machine.
+    func eventually(_ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        return condition()
+    }
     func dotIsHidden() -> Bool {
         (launcher.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as! LauncherResultCell).runningDot.isHidden
     }
@@ -332,12 +337,10 @@ private func checkLaunching() throws {
     precondition(launcher.openTrigger.titleText == "Open" && dotIsHidden())
     launcher.runningApps.runningByURL[app.resolvedURL] = .current
     launcher.runningAppsChanged()
-    settle()
-    precondition(launcher.openTrigger.titleText == "Switch" && !dotIsHidden(), "A hidden panel must learn that an app started")
+    precondition(eventually { launcher.openTrigger.titleText == "Switch" && !dotIsHidden() }, "A hidden panel must learn that an app started")
     launcher.runningApps.runningByURL.removeAll()
     launcher.runningAppsChanged()
-    settle()
-    precondition(launcher.openTrigger.titleText == "Open" && dotIsHidden(), "A hidden panel must learn that an app quit")
+    precondition(eventually { launcher.openTrigger.titleText == "Open" && dotIsHidden() }, "A hidden panel must learn that an app quit")
 
     func pressReturn(repeating: Bool) {
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
@@ -350,7 +353,10 @@ private func checkLaunching() throws {
     pressReturn(repeating: false)
     precondition(launched == [app.url] && launcher.pendingLaunchID != nil)
     launcher.pendingLaunchID = nil
-    settle()
+    // Opening clears the search in the background. Let that finish before the next step.
+    var flushed = false
+    DispatchQueue.main.async { flushed = true }
+    precondition(eventually { flushed })
 
     // Deleted while still running: never handed to macOS, dropped from the list, and explained.
     launcher.runningApps.runningByURL[app.resolvedURL] = .current
