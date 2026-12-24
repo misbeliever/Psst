@@ -69,6 +69,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     static let applicationRefreshInterval: TimeInterval = 30
     var shortcut = UserDefaults.psst.data(forKey: "launcherShortcut")
         .flatMap { try? JSONDecoder().decode(LauncherShortcut.self, from: $0) } ?? .standard
+    lazy var onShortcutUnavailable: () -> Void = { [weak self] in self?.showSettings() }
+    lazy var signInDate = LoginItem.signInDate()
+    private var ignoredSignInOpen = false
+    // Tests replace this so they never open a real app.
+    var launchApplication: (URL, NSWorkspace.OpenConfiguration, @escaping (Error?) -> Void) -> Void = { url, config, done in
+        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in done(error) }
+    }
     let clipboard = ClipboardHistory()
     var showingClipboard = false
     var settingsLoaded = false
@@ -145,26 +152,25 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         hotKeys.onClipboardPressed = { [weak self] in self?.openClipboard() }
         registerHotKeys()
         watchHomebrewUpgrades()
+        LoginItem.current.replaceOld()
 
         runningApps.onLaunch = { [weak self] url, app in
             guard let self else { return }
-            if app.activationPolicy == .regular, !self.applications.contains(where: { $0.url == url }) {
+            if app.activationPolicy == .regular, !self.applications.contains(where: { $0.resolvedURL == url }) {
                 self.refreshApplications(force: true)
-            } else if self.panel.isVisible, !self.showingClipboard {
-                self.refreshRunningIndicators()
             }
+            self.runningAppsChanged()
         }
-        runningApps.onTerminate = { [weak self] in
-            guard let self, self.panel.isVisible, !self.showingClipboard else { return }
-            self.refreshRunningIndicators()
-        }
+        runningApps.onTerminate = { [weak self] in self?.runningAppsChanged() }
         runningApps.start()
         refreshApplications(force: true)
     }
 
-    private func registerHotKeys() {
+    func registerHotKeys() {
         if hotKeys.install() { _ = hotKeys.registerMain(shortcut) }
         _ = registerClipboardShortcut()
+        // Without its shortcut Psst looks dead. Settings shows the problem and lets the user pick another.
+        if !hotKeys.isMainRegistered { onShortcutUnavailable() }
     }
 
     private func watchHomebrewUpgrades() {
@@ -187,6 +193,16 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                     }
                 }
             }
+        }
+    }
+
+    func runningAppsChanged() {
+        if !panel.isVisible {
+            // The hidden panel keeps its rows for a fast open, so rebuild them now.
+            needsTableReload = true
+            scheduleOffscreenPrepare()
+        } else if !showingClipboard {
+            refreshRunningIndicators()
         }
     }
 
@@ -237,8 +253,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if isRepeatedSignInOpen() { return false }
         if !panel.isVisible { toggleFromMenu() }
         return false
+    }
+
+    /// If macOS keeps the login item of an earlier version, Psst is opened twice at sign-in.
+    /// The second request must not show the panel. Only one is ignored, so opening Psst by hand still works.
+    func isRepeatedSignInOpen(now: Date = Date()) -> Bool {
+        guard !ignoredSignInOpen, let signInDate, (0..<60).contains(now.timeIntervalSince(signInDate)) else { return false }
+        ignoredSignInOpen = true
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -322,6 +347,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         pendingLaunchID = nil
         previewingFromSettings = false
         panel.lastDragOrigin = nil
+        resetFooterHints()
         if !clipboardMode, resultsWarmForEmptyAppMode, !showingClipboard, search.stringValue.isEmpty, !needsTableReload {
             if !results.isEmpty, table.selectedRow != 0 {
                 suppressNextSelectionSlide = true
@@ -363,7 +389,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers.isEmpty, event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter) {
             if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
-            openSelection()
+            // Holding Return must not open the next result after the list changes.
+            if !event.isARepeat { openSelection() }
             return true
         }
         if modifiers == .command, !event.isARepeat {
@@ -517,7 +544,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         if showingClipboard { emptyMessage.stringValue = query.isEmpty ? "Clipboard history is empty" : "No matching clips" }
         emptyMessage.isHidden = !results.isEmpty
         scroll.isHidden = results.isEmpty
-        resetFooterHints()
+        // A background refresh must not wipe an error the user is still reading.
+        if !preservingSelection { resetFooterHints() }
 
         var frame = panel.frame
         let layout = appearance.layout
@@ -588,7 +616,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private func runningApplication(for app: Application) -> NSRunningApplication? {
-        runningApps.application(for: app.url)
+        runningApps.application(for: app.resolvedURL)
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -698,6 +726,14 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             else { showTransientError("Couldn’t copy this entry") }
             return
         }
+        guard selected.exists else {
+            // Removed since the last scan. Drop it here so macOS doesn't show its own error, then look for its new place.
+            applications.removeAll { $0.url == selected.url }
+            updateResults()
+            showTransientError("\(selected.name) was moved or removed")
+            refreshApplications(force: true)
+            return
+        }
         dismiss()
         // Running apps go through openApplication too: it sends the reopen event a Dock click does,
         // so an app with no open windows can show one.
@@ -706,7 +742,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         configuration.createsNewApplicationInstance = false
-        NSWorkspace.shared.openApplication(at: selected.url, configuration: configuration) { _, error in
+        launchApplication(selected.url, configuration) { error in
             DispatchQueue.main.async {
                 self.finishLaunch(launchID, app: selected, query: query, error: error)
             }

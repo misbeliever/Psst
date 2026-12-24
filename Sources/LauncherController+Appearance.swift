@@ -117,6 +117,8 @@ extension Launcher {
         table.delegate = self
         table.target = self
         table.doubleAction = #selector(openSelection)
+        // Clicking a row must leave typing in the search field.
+        table.refusesFirstResponder = true
         selectionPill.isHidden = true
         table.addSubview(selectionPill, positioned: .below, relativeTo: nil)
 
@@ -354,7 +356,7 @@ extension Launcher {
         let font = NSFont.systemFont(ofSize: appearance.layout == .compact ? 16 : 21, weight: .regular)
         search.placeholderAttributedString = NSAttributedString(
             string: prompt,
-            attributes: [.foregroundColor: appearance.theme.palette.muted.withAlphaComponent(0.75), .font: font]
+            attributes: [.foregroundColor: appearance.theme.mutedText(alpha: 0.75), .font: font]
         )
         search.setAccessibilityLabel(prompt)
     }
@@ -388,7 +390,7 @@ extension Launcher {
             string: title,
             attributes: [
                 .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
-                .foregroundColor: appearance.theme.palette.muted.withAlphaComponent(0.85),
+                .foregroundColor: appearance.theme.mutedText(alpha: 0.85),
                 .kern: 0.9
             ]
         )

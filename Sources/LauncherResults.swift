@@ -527,6 +527,11 @@ final class SelectedActionBadge: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateStyle()
+    }
+
     private func updateStyle() {
         let palette = theme.palette
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)

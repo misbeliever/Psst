@@ -1,7 +1,8 @@
 import AppKit
 
 final class RunningAppsMonitor {
-    private var runningByURL: [URL: NSRunningApplication] = [:]
+    // Keyed by Application.resolvedURL. Tests replace it.
+    var runningByURL: [URL: NSRunningApplication] = [:]
     private var observers: [NSObjectProtocol] = []
 
     var onLaunch: ((URL, NSRunningApplication) -> Void)?
@@ -18,7 +19,7 @@ final class RunningAppsMonitor {
         ) { [weak self] notification in
             guard let self,
                   let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  let url = app.bundleURL?.standardizedFileURL else { return }
+                  let url = app.bundleURL?.resolvingSymlinksInPath() else { return }
             self.runningByURL[url] = app
             self.onLaunch?(url, app)
         }
@@ -48,7 +49,7 @@ final class RunningAppsMonitor {
     private func sync() {
         var map: [URL: NSRunningApplication] = [:]
         for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
-            guard let url = app.bundleURL?.standardizedFileURL else { continue }
+            guard let url = app.bundleURL?.resolvingSymlinksInPath() else { continue }
             map[url] = app
         }
         runningByURL = map

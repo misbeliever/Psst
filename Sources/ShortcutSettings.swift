@@ -41,9 +41,9 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let statusDot = RunningDotView()
     private let statusMessage = NSTextField(wrappingLabelWithString: "")
 
-    private let loginSwitch = ThemeSwitch()
-    private let homebrewLogin = HomebrewInstallation(app: Bundle.main.bundleURL)
-    private let loginInfo = NSTextField(wrappingLabelWithString: "Launch Psst automatically after restart.")
+    let loginSwitch = ThemeSwitch()
+    private let loginItem: LoginItem
+    let loginInfo = NSTextField(wrappingLabelWithString: "Launch Psst automatically after restart.")
 
     private let clipboardSwitch = ThemeSwitch()
     private let clipboardInfo = NSTextField(wrappingLabelWithString: "")
@@ -65,7 +65,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private var currentAppearance = LauncherAppearance(defaults: .psst)
 
     init(update: @escaping (LauncherShortcut) -> Bool, updateAppearance: @escaping (LauncherAppearance) -> Void,
-         clipboard: ClipboardHistory, updateClipboard: @escaping () -> Bool) {
+         clipboard: ClipboardHistory, updateClipboard: @escaping () -> Bool, loginItem: LoginItem = .current) {
+        self.loginItem = loginItem
         self.update = update
         self.updateAppearance = updateAppearance
         self.clipboard = clipboard
@@ -403,17 +404,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     }
 
     @objc private func changeOpenAtLogin() {
-        let wantsEnabled = loginSwitch.isOn
-        let service = SMAppService.mainApp
         do {
-            if let homebrewLogin {
-                if wantsEnabled { try homebrewLogin.enable() }
-                else { try homebrewLogin.disable() }
-            } else if wantsEnabled {
-                try service.register()
-            } else {
-                try service.unregister()
-            }
+            if loginSwitch.isOn { try loginItem.enable() } else { try loginItem.disable() }
             showOpenAtLoginState()
         } catch {
             showOpenAtLoginState()
@@ -422,17 +414,17 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     }
 
     private func showOpenAtLoginState() {
-        switch homebrewLogin?.status ?? SMAppService.mainApp.status {
+        switch loginItem.status {
         case .enabled:
             loginSwitch.isOn = true
             loginInfo.stringValue = "Psst will open automatically when you sign in."
         case .requiresApproval:
             loginSwitch.isOn = true
             loginInfo.stringValue = "Approve Psst in System Settings → Login Items."
-        case .notFound where homebrewLogin != nil:
+        case .notFound:
             loginSwitch.isOn = false
             loginInfo.stringValue = "Login item is invalid. Turn it on to repair it."
-        case .notRegistered, .notFound:
+        case .notRegistered:
             loginSwitch.isOn = false
             loginInfo.stringValue = "Launch Psst automatically after restart."
         @unknown default:

@@ -108,6 +108,11 @@ enum LauncherTheme: String, CaseIterable {
         return (p.base, self == .system ? nil : p.surface0, p.text, p.subtext, p.accent)
     }
 
+    /// Text colour that is safe to store. Adding alpha to a system colour freezes it in the current light or dark mode.
+    func mutedText(alpha: CGFloat) -> NSColor {
+        self == .system ? palette.muted : palette.muted.withAlphaComponent(alpha)
+    }
+
     func resolvedIsLight(for appearance: NSAppearance) -> Bool {
         if self != .system { return palette.isLight }
         return appearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua

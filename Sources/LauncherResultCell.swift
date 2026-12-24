@@ -5,7 +5,7 @@ final class LauncherResultCell: NSTableCellView {
 
     private let appIcon = NSImageView()
     private let name = NSTextField(labelWithString: "")
-    private let runningDot = RunningDotView()
+    let runningDot = RunningDotView()
     private let titleRow = NSStackView()
     private let location = NSTextField(labelWithString: "")
     private let shortcutHint = NSTextField(labelWithString: "")
@@ -159,7 +159,7 @@ final class LauncherResultCell: NSTableCellView {
         actionBadge.theme = appearance.theme
         actionBadge.text = "\(actionLabel) ↵"
         compactReturnHint.textColor = palette.accent
-        shortcutHint.textColor = palette.muted.withAlphaComponent(0.82)
+        shortcutHint.textColor = appearance.theme.mutedText(alpha: 0.82)
         currentShortcutText = shortcutNumber.map { "⌘\($0)" }
         shortcutHint.stringValue = currentShortcutText ?? ""
         setSelectedState(isSelected)

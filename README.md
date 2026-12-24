@@ -62,7 +62,7 @@ If the button is missing, try opening Psst again, then return to Privacy & Secur
 
 **Upgrading from 0.1.0 or 0.1.1?** Quit Psst manually before upgrading. If both copies are running, quit both. After upgrading, run `psst` for the formula or open Psst from Applications for the cask.
 
-If you used **Open at login** with the 0.1.0 formula, turn it on again after upgrading. Turn it off before uninstalling to remove Psst’s login agent.
+If you used **Open at login** with the 0.1.0 formula, turn it on again after upgrading. Turn it off before uninstalling either version to remove Psst’s login agent.
 
 </details>
 

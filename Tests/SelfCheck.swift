@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import ServiceManagement
 
 private func checkHomebrewUpgrade() throws {
     let files = FileManager.default
@@ -20,21 +21,23 @@ private func checkHomebrewUpgrade() throws {
         try files.createSymbolicLink(at: executable, withDestinationURL: URL(fileURLWithPath: "/usr/bin/true"))
         try files.createSymbolicLink(at: opt, withDestinationURL: keg)
         let item = HomebrewInstallation(app: app, home: root)!
+        var login = item.loginItem
+        login.oldStatus = { .notRegistered }
         if version == "0.1.0" {
             original = item
-            try item.enable()
-            try Data("invalid plist".utf8).write(to: item.plist)
-            precondition(item.status == .notFound)
-            try item.enable()
+            try login.enable()
+            try Data("invalid plist".utf8).write(to: login.plist)
+            precondition(login.status == .notFound)
+            try login.enable()
             monitor = item.watchUpgrades { replacements.append($0.path) }
             precondition(monitor != nil)
         }
-        let data = try Data(contentsOf: item.plist)
+        let data = try Data(contentsOf: login.plist)
         let job = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
         let args = job["ProgramArguments"] as! [String]
         precondition(job["RunAtLoad"] as? Bool == true && args.first == "/usr/bin/open")
         precondition(URL(fileURLWithPath: args.last!).resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path)
-        precondition(item.status == .enabled)
+        precondition(login.status == .enabled)
         if version != "0.1.0" {
             let expected = version == "0.1.1" ? 1 : 2
             let deadline = Date().addingTimeInterval(2)
@@ -52,13 +55,100 @@ private func checkHomebrewUpgrade() throws {
             precondition(replacements.count == 1)
         } else if version == "0.1.2" {
             try files.removeItem(at: executable)
-            precondition(item.status == .notFound)
-            try item.disable()
-            precondition(!files.fileExists(atPath: item.plist.path))
+            precondition(login.status == .notFound)
+            try login.disable()
+            precondition(!files.fileExists(atPath: login.plist.path))
         }
         try files.removeItem(at: opt)
         try files.removeItem(at: keg)
     }
+}
+
+private func checkOpenAtLogin() throws {
+    _ = NSApplication.shared
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent("psst-login-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: root) }
+    // Never touches the real login items: a temporary home, and a stand-in for the old macOS registration.
+    let app = root.appendingPathComponent("Applications/Psst.app")
+    var old = SMAppService.Status.notRegistered
+    var removals = 0
+    var oldRefuses = false
+    var item = LoginItem(app: app, home: root)
+    item.oldStatus = { old }
+    item.removeOld = {
+        removals += 1
+        if oldRefuses { throw POSIXError(.EPERM) }
+        old = .notRegistered
+    }
+    let suite = "psst.login.test"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = ShortcutSettings(update: { _ in true }, updateAppearance: { _ in },
+                                    clipboard: ClipboardHistory(defaults: defaults), updateClipboard: { true }, loginItem: item)
+    let toggle = settings.loginSwitch
+    func press() { precondition(toggle.accessibilityPerformPress()) }
+    func job() throws -> [String: Any] {
+        try PropertyListSerialization.propertyList(from: Data(contentsOf: item.plist), format: nil) as! [String: Any]
+    }
+
+    press()
+    precondition(!toggle.isOn && settings.loginInfo.stringValue.contains("Applications folder"))
+    let executable = app.appendingPathComponent("Contents/MacOS/Psst")
+    try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try files.createSymbolicLink(at: executable, withDestinationURL: URL(fileURLWithPath: "/usr/bin/true"))
+
+    // macOS refuses to touch the old item after an update. The switch must work anyway.
+    old = .requiresApproval
+    oldRefuses = true
+    press()
+    precondition(toggle.isOn && item.status == .enabled && removals == 1, "Open at login must turn on after an update")
+    precondition(!settings.loginInfo.stringValue.contains("Couldn’t"), "A working switch must not show an error")
+    precondition(try! job()["ProgramArguments"] as! [String] == ["/usr/bin/open", "-g", app.path])
+    precondition(try! job()["RunAtLoad"] as? Bool == true)
+    old = .notRegistered
+    press()
+    precondition(!toggle.isOn && item.status == .notRegistered && !files.fileExists(atPath: item.plist.path))
+
+    // An item from an earlier version shows as on, is replaced when turned on, and can be turned off.
+    oldRefuses = false
+    old = .enabled
+    precondition(item.status == .enabled)
+    try item.enable()
+    precondition(old == .notRegistered && item.status == .enabled)
+    old = .enabled
+    try item.disable()
+    precondition(old == .notRegistered && item.status == .notRegistered)
+
+    // At launch, only a working old item is moved over, and the user's choice never changes.
+    for status in [SMAppService.Status.notRegistered, .requiresApproval, .notFound] {
+        old = status
+        item.replaceOld()
+        precondition(!files.fileExists(atPath: item.plist.path), "Psst must not turn on a login item by itself")
+    }
+    old = .enabled
+    item.replaceOld()
+    precondition(old == .notRegistered && files.fileExists(atPath: item.plist.path) && item.status == .enabled)
+    try item.disable()
+
+    // The second open request at sign-in is ignored once. Later ones, and those with no known sign-in, are not.
+    let signIn = Date()
+    func launcher(_ date: Date?) -> Launcher {
+        let launcher = Launcher()
+        launcher.signInDate = date
+        return launcher
+    }
+    let early = launcher(signIn)
+    precondition(!early.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false) && !early.panel.isVisible)
+    precondition(!early.isRepeatedSignInOpen(now: signIn.addingTimeInterval(5)), "Opening Psst by hand must still work")
+    precondition(launcher(signIn).isRepeatedSignInOpen(now: signIn.addingTimeInterval(59)))
+    precondition(!launcher(signIn).isRepeatedSignInOpen(now: signIn.addingTimeInterval(61)))
+    precondition(!launcher(signIn).isRepeatedSignInOpen(now: signIn.addingTimeInterval(-5)))
+    precondition(!launcher(nil).isRepeatedSignInOpen())
+    if let date = LoginItem.signInDate() { precondition(date <= Date()) }
+
+    let moved = LoginItem(app: URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/1/d/Psst.app"), home: root)
+    precondition(moved.app.path == "/Applications/Psst.app")
 }
 
 private final class SettingsActionProbe: NSObject {
@@ -165,6 +255,142 @@ private func checkLauncherInput() {
     precondition(launcher.control(launcher.search, textView: editor, doCommandBy: newline))
 }
 
+private func checkApplicationDiscovery() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent("psst-apps-\(UUID().uuidString)").resolvingSymlinksInPath()
+    defer { try? files.removeItem(at: root) }
+    func bundle(_ path: String) throws -> URL {
+        let url = root.appendingPathComponent(path)
+        try files.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+    let apps = root.appendingPathComponent("Apps")
+    let target = try bundle("Elsewhere/Linked.app")
+    let hidden = try bundle("Elsewhere/Browser.app")
+    let trashed = try bundle(".Trash/Trashed.app")
+    let link = apps.appendingPathComponent("Linked.app")
+    try files.createDirectory(at: apps, withIntermediateDirectories: true)
+    try files.createSymbolicLink(at: link, withDestinationURL: target)
+    // Linked apps next to vendor folders: scan order varies, so mix enough of them that some are neighbours.
+    var expected = [link]
+    for index in 0..<12 {
+        let other = try bundle("Elsewhere/Other\(index).app")
+        let otherLink = apps.appendingPathComponent("Other\(index).app")
+        try files.createSymbolicLink(at: otherLink, withDestinationURL: other)
+        expected += [otherLink, try bundle("Apps/Vendor\(index)/Inner\(index).app")]
+    }
+    let browser = apps.appendingPathComponent(".Browser.app")
+    try files.createSymbolicLink(at: browser, withDestinationURL: hidden)
+    let deleted = root.appendingPathComponent("Apps/Deleted.app")
+
+    let found = Application.find(in: [apps], extras: [browser], running: [target, hidden, deleted, trashed])
+    precondition(Set(found.map(\.url.path)) == Set((expected + [browser]).map(\.path)) && found.count == expected.count + 1,
+                 "Each installed app must be listed once, and removed apps never")
+    precondition(found.first { $0.url.path == link.path }!.resolvedURL == target.resolvingSymlinksInPath())
+
+    let installed = Application.installed()
+    for path in ["/Applications/Safari.app", "/System/Library/CoreServices/Finder.app",
+                 "/System/Library/CoreServices/Applications/Keychain Access.app"] where files.fileExists(atPath: path) {
+        precondition(installed.filter { $0.url.path == path }.count == 1, "\(path) must be listed once")
+    }
+    precondition(Set(installed.map(\.resolvedURL)).count == installed.count)
+}
+
+private func checkLaunching() throws {
+    _ = NSApplication.shared
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent("psst-launch-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: root) }
+    let app = Application(name: "Zebra", url: root.appendingPathComponent("Zebra.app"))
+    try files.createDirectory(at: app.url, withIntermediateDirectories: true)
+
+    let launcher = Launcher()
+    launcher.configurePanel()
+    launcher.history = LauncherHistory()
+    var launched: [URL] = []
+    launcher.launchApplication = { url, _, _ in launched.append(url) }
+    launcher.refreshing = true // Keep the real app list out of this check.
+    launcher.applications = [app]
+    launcher.search.stringValue = "zebra"
+    launcher.updateResults()
+    precondition(!launcher.table.acceptsFirstResponder, "Clicking a row must leave typing in the search field")
+
+    func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    func dotIsHidden() -> Bool {
+        (launcher.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as! LauncherResultCell).runningDot.isHidden
+    }
+    launcher.search.stringValue = ""
+    launcher.updateResults()
+    precondition(launcher.openTrigger.titleText == "Open" && dotIsHidden())
+    launcher.runningApps.runningByURL[app.resolvedURL] = .current
+    launcher.runningAppsChanged()
+    settle()
+    precondition(launcher.openTrigger.titleText == "Switch" && !dotIsHidden(), "A hidden panel must learn that an app started")
+    launcher.runningApps.runningByURL.removeAll()
+    launcher.runningAppsChanged()
+    settle()
+    precondition(launcher.openTrigger.titleText == "Open" && dotIsHidden(), "A hidden panel must learn that an app quit")
+
+    func pressReturn(repeating: Bool) {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                     context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                                     isARepeat: repeating, keyCode: UInt16(kVK_Return))!
+        precondition(launcher.handlePanelKey(event))
+    }
+    pressReturn(repeating: true)
+    precondition(launched.isEmpty, "Holding Return must not open whatever is selected next")
+    pressReturn(repeating: false)
+    precondition(launched == [app.url] && launcher.pendingLaunchID != nil)
+    launcher.pendingLaunchID = nil
+    settle()
+
+    // Deleted while still running: never handed to macOS, dropped from the list, and explained.
+    launcher.runningApps.runningByURL[app.resolvedURL] = .current
+    try files.removeItem(at: app.url)
+    launcher.openSelection()
+    precondition(launched.count == 1 && launcher.pendingLaunchID == nil && launcher.applications.isEmpty)
+    precondition(!launcher.statusMessage.isHidden && launcher.statusMessage.stringValue.contains("Zebra"))
+    launcher.applyApplicationRefresh([Application(name: "Other", url: root)])
+    precondition(!launcher.statusMessage.isHidden, "A background refresh must keep the message")
+    launcher.prepareForPresentation(clipboardMode: false)
+    precondition(launcher.statusMessage.isHidden, "The next open must start clean")
+}
+
+private func checkSystemThemeColors() {
+    func brightness(_ color: NSColor, _ name: NSAppearance.Name) -> CGFloat {
+        var value: CGFloat = 0
+        NSAppearance(named: name)!.performAsCurrentDrawingAppearance { value = color.usingColorSpace(.sRGB)!.brightnessComponent }
+        return value
+    }
+    let launcher = Launcher()
+    launcher.appearance = LauncherAppearance(theme: .system, layout: .expanded)
+    // Build the text in light mode, then draw it in both modes.
+    NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance { launcher.configurePanel() }
+    for text in [launcher.search.placeholderAttributedString!, launcher.sectionLabel.attributedStringValue] {
+        let color = text.attribute(.foregroundColor, at: 0, effectiveRange: nil) as! NSColor
+        precondition(brightness(color, .aqua) < 0.5 && brightness(color, .darkAqua) > 0.5,
+                     "System theme text must follow light and dark mode")
+    }
+}
+
+private func checkShortcutFailureIsReported() {
+    _ = NSApplication.shared
+    let modifiers = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+    let blocker = GlobalHotKeyManager()
+    let launcher = Launcher()
+    defer { blocker.unregisterAll(); launcher.hotKeys.unregisterAll() }
+    var reports = 0
+    launcher.onShortcutUnavailable = { reports += 1 }
+    launcher.shortcut = LauncherShortcut(keyCode: UInt32(kVK_F17), modifiers: modifiers, key: "F17")
+    precondition(blocker.install() && blocker.registerMain(launcher.shortcut))
+    launcher.registerHotKeys()
+    precondition(reports == 1 && !launcher.hotKeys.isMainRegistered, "A shortcut that can't be registered must be reported")
+    launcher.hotKeys.unregisterAll()
+    blocker.unregisterAll()
+    launcher.registerHotKeys()
+    precondition(reports == 1 && launcher.hotKeys.isMainRegistered)
+}
+
 private func checkGlobalShortcuts() {
     _ = NSApplication.shared
     let manager = GlobalHotKeyManager()
@@ -229,10 +455,13 @@ enum PsstChecks {
     static func main() throws {
         if CommandLine.arguments.contains("--shortcut-self-check") {
             checkGlobalShortcuts()
+            checkShortcutFailureIsReported()
             print("Global shortcut registration, conflicts, replacement, and recorder cleanup passed")
         } else if CommandLine.arguments.contains("--clipboard-self-check") {
-            let suite = "psst.clipboard.test.\(UUID().uuidString)"
+            // A fixed name: macOS keeps an empty preferences file for every suite ever used.
+            let suite = "psst.clipboard.test"
             let defaults = UserDefaults(suiteName: suite)!
+            defaults.removePersistentDomain(forName: suite)
             let board = NSPasteboard.withUniqueName()
             defer {
                 board.releaseGlobally()
@@ -304,6 +533,7 @@ enum PsstChecks {
             precondition(p95 < 1.0, String(format: "200-app filter p95 %.3f ms exceeded 1.0 ms budget", p95))
         } else if CommandLine.arguments.contains("--settings-self-check") {
             try checkHomebrewUpgrade()
+            try checkOpenAtLogin()
             checkSettingsActivation()
             print("Settings keyboard and accessibility activation checks passed")
         } else if CommandLine.arguments.contains("--self-check") {
@@ -430,7 +660,7 @@ enum PsstChecks {
             precondition(LauncherTheme.allCases.map(\.title) == ["System", "Latte", "Frappé", "Macchiato", "Mocha"])
             precondition(LauncherAppearance.clampOpacity(0.05) == LauncherAppearance.minOpacity)
             precondition(LauncherAppearance.clampOpacity(1.5) == LauncherAppearance.maxOpacity)
-            let customSuite = "psst.appearance.test.\(UUID().uuidString)"
+            let customSuite = "psst.appearance.test"
             let customDefaults = UserDefaults(suiteName: customSuite)!
             defer { customDefaults.removePersistentDomain(forName: customSuite) }
             let savedAppearance = LauncherAppearance(theme: .mocha, layout: .compact, opacity: 0.40, animateSelection: false)
@@ -460,7 +690,10 @@ enum PsstChecks {
                          == NSPoint(x: -490, y: 50))
             checkApplicationRefreshSelection()
             checkLauncherInput()
-            print("Search, history, shortcut, appearance, window position, and refresh selection checks passed")
+            try checkApplicationDiscovery()
+            try checkLaunching()
+            checkSystemThemeColors()
+            print("Search, discovery, launching, history, shortcut, appearance, window position, and refresh selection checks passed")
         }
     }
 }

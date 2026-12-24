@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.4
+
+- Safari now appears even when it isn’t running. Keychain Access and other macOS utilities are listed too.
+- Deleted apps no longer appear in results. If an app disappears while the list is open, Psst tells you instead of showing a macOS error.
+- Clicking a result keeps your typing in the search field.
+- **Switch** and the running dot stay correct when apps open or quit while Psst is hidden.
+- System theme text stays readable when macOS changes between light and dark.
+- If your global shortcut can’t be registered at launch, Psst opens Settings so you can choose another.
+- **Open at login** works again after an update instead of failing with “Operation not permitted”. If it shows as off after this update, turn it on once more. Later updates keep it on.
+- Holding Return no longer risks opening a second result.
+
 ## v0.1.3
 
 - **Switch** now asks a running app to reopen, as clicking it in the Dock does, so an app with no open windows can show one.
