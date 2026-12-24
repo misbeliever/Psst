@@ -2,6 +2,14 @@ import AppKit
 import Carbon.HIToolbox
 import ServiceManagement
 
+// The optimised build drops the message of Swift's own precondition, so a failure on CI would say nothing.
+private func precondition(_ condition: @autoclosure () throws -> Bool, _ message: @autoclosure () -> String = "",
+                          line: UInt = #line) rethrows {
+    guard try !condition() else { return }
+    FileHandle.standardError.write(Data("Tests/SelfCheck.swift:\(line): check failed. \(message())\n".utf8))
+    exit(1)
+}
+
 private func checkHomebrewUpgrade() throws {
     let files = FileManager.default
     let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
