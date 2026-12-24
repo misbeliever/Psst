@@ -7,6 +7,7 @@
 - **Increase Contrast** now makes the selected row clearer, with a strong outline and a solid background. Before, it made the text harder to read.
 - Changes to Increase Contrast, Reduce Motion, Reduce Transparency and the accent color apply right away. Turning on Reduce Motion no longer hides the selected row.
 - The smallest text is slightly larger, and the footer no longer repeats the Clipboard shortcut shown at the top.
+- Expanded mode now shows a quiet `↵` marker on the selected row instead of repeating the footer’s **Open** / **Switch** action badge.
 
 ## v0.1.4
 

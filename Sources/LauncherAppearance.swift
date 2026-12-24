@@ -42,14 +42,13 @@ struct ThemePalette {
         var result = self
         if onSelection {
             var row = accentFill.over(base, alpha: LauncherTheme.selectionAlpha(isLight: isLight))
-            // Increase Contrast drops the shine and the badge fill in dark themes. Even white text needs that room.
+            // Increase Contrast drops the shine in dark themes. Even white text needs that room.
             if !isLight, !increaseContrast { row = white.over(row, alpha: LauncherTheme.selectionSheen) }
-            let badge = isLight ? accentFill.over(row, alpha: 0.16) : white.over(row, alpha: increaseContrast ? 0 : 0.11)
             let segment = accentFill.over(chip, alpha: isLight ? 0.22 : 0.28)
-            result.text = fix(text, [row, badge, segment], minimum)
+            result.text = fix(text, [row, segment], minimum)
             result.subtext = fix(subtext, [row], minimum)
             result.muted = result.subtext
-            result.accentText = fix(accent, isLight ? [row, badge] : [row], minimum)
+            result.accentText = fix(accent, [row], minimum)
             result.green = fix(green, [row], increaseContrast ? 4.5 : 3)
         } else {
             let accentChip = accentFill.over(footer, alpha: isLight ? 0.16 : 0.22)

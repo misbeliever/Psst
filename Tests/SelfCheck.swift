@@ -462,15 +462,12 @@ private func checkReadability() {
                         }
                         precondition(ratio(palette.muted, base) >= minimum, "\(theme) \(mode.rawValue) hints are hard to read")
                         precondition(ratio(palette.green, base) >= 3, "\(theme) \(mode.rawValue) running dot is hard to see")
-                        let accentKeycap = KeycapView("↵"), badge = SelectedActionBadge()
+                        let accentKeycap = KeycapView("↵")
                         accentKeycap.isAccent = true
-                        badge.appearance = appearance
                         for (name, view) in [("keycap", KeycapView("Esc") as NSView), ("version", VersionPillView("v1")),
-                                             ("accent keycap", accentKeycap), ("action badge", badge)] {
+                                             ("accent keycap", accentKeycap)] {
                             (view as? KeycapView)?.theme = theme
                             (view as? VersionPillView)?.theme = theme
-                            (view as? SelectedActionBadge)?.theme = theme
-                            let base = view === badge ? row(30, 22) : base
                             let label = view.subviews.compactMap { $0 as? NSTextField }.first!
                             let chip = pixels(of: view, size: NSSize(width: 60, height: 20), on: base, appearance: appearance)
                             precondition(ratio(label.textColor!, chip(30, 10)) >= minimum - 0.05,
@@ -546,7 +543,7 @@ private func checkVoiceOver() {
     for running in [true, false] {
         let cell = LauncherResultCell(frame: NSRect(x: 0, y: 0, width: 560, height: 48))
         cell.display(name: "Mail", matchedIndices: [], location: "Applications", icon: nil, tooltip: nil, isRunning: running,
-                     actionLabel: "Open", shortcutNumber: 1, isSelected: false,
+                     shortcutNumber: 1, isSelected: false,
                      appearance: LauncherAppearance(theme: .mocha, layout: .expanded))
         precondition(spoken(cell).contains("Running") == running, "VoiceOver must say which apps are running")
     }

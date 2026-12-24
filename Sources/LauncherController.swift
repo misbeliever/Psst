@@ -634,7 +634,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             as? LauncherResultCell ?? LauncherResultCell(frame: .zero)
         let isSelected = tableView.selectedRow == row
         let shortcutNumber = row < 6 ? row + 1 : nil
-        let action = actionTitle(for: result)
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let matched = query.isEmpty ? Set<Int>() : Set(result.matchedIndices(for: query))
         switch result {
@@ -644,7 +643,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             icons.setObject(icon, forKey: key)
             let isRunning = runningApplication(for: app) != nil
             cell.display(name: result.name, matchedIndices: matched, location: app.location, icon: icon,
-                         tooltip: app.url.path, isRunning: isRunning, actionLabel: action,
+                         tooltip: app.url.path, isRunning: isRunning,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         case let .systemSetting(pane):
             let icon = paneIcons[pane.extensionID] ?? {
@@ -653,7 +652,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                 return image
             }()
             cell.display(name: pane.name, matchedIndices: matched, location: pane.section, icon: icon,
-                         tooltip: pane.url.absoluteString, isRunning: false, actionLabel: action,
+                         tooltip: pane.url.absoluteString, isRunning: false,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         case .settings:
             let icon: NSImage
@@ -664,17 +663,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                 settingsIconCache = (appearance.theme, icon)
             }
             cell.display(name: result.name, matchedIndices: matched, location: "Preferences", icon: icon,
-                         tooltip: nil, isRunning: false, actionLabel: action, shortcutNumber: shortcutNumber,
+                         tooltip: nil, isRunning: false, shortcutNumber: shortcutNumber,
                          isSelected: isSelected, appearance: appearance)
         case .clipboardHistory:
             let icon = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
             cell.display(name: result.name, matchedIndices: matched, location: "Command",
-                         icon: icon, tooltip: nil, isRunning: false, actionLabel: action,
+                         icon: icon, tooltip: nil, isRunning: false,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         case let .clipboardEntry(text):
             let icon = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
             cell.display(name: result.name, matchedIndices: matched, location: ClipboardHistory.summary(for: text),
-                         icon: icon, tooltip: text, isRunning: false, actionLabel: action,
+                         icon: icon, tooltip: text, isRunning: false,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         }
         return cell

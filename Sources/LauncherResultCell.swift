@@ -9,8 +9,7 @@ final class LauncherResultCell: NSTableCellView {
     private let titleRow = NSStackView()
     private let location = NSTextField(labelWithString: "")
     private let shortcutHint = NSTextField(labelWithString: "")
-    private let compactReturnHint = NSTextField(labelWithString: "↵")
-    private let actionBadge = SelectedActionBadge()
+    private let returnHint = NSTextField(labelWithString: "↵")
     private let trailingContainer = NSView()
     private var isCompact = false
     private var isRowSelected = false
@@ -69,17 +68,13 @@ final class LauncherResultCell: NSTableCellView {
         shortcutHint.setContentHuggingPriority(.required, for: .horizontal)
         shortcutHint.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        compactReturnHint.font = .monospacedSystemFont(ofSize: 11.5, weight: .semibold)
-        compactReturnHint.alignment = .right
-        compactReturnHint.isHidden = true
-        compactReturnHint.setContentHuggingPriority(.required, for: .horizontal)
-        compactReturnHint.setContentCompressionResistancePriority(.required, for: .horizontal)
+        returnHint.font = .monospacedSystemFont(ofSize: 11.5, weight: .semibold)
+        returnHint.alignment = .right
+        returnHint.isHidden = true
+        returnHint.setContentHuggingPriority(.required, for: .horizontal)
+        returnHint.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        actionBadge.isHidden = true
-        actionBadge.setContentHuggingPriority(.required, for: .horizontal)
-        actionBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        for view in [shortcutHint, compactReturnHint, actionBadge] as [NSView] {
+        for view in [shortcutHint, returnHint] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             trailingContainer.addSubview(view)
         }
@@ -87,14 +82,11 @@ final class LauncherResultCell: NSTableCellView {
             shortcutHint.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
             shortcutHint.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
             shortcutHint.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
-            compactReturnHint.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
-            compactReturnHint.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
-            compactReturnHint.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
-            actionBadge.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
-            actionBadge.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
-            actionBadge.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
-            trailingContainer.topAnchor.constraint(lessThanOrEqualTo: actionBadge.topAnchor),
-            trailingContainer.bottomAnchor.constraint(greaterThanOrEqualTo: actionBadge.bottomAnchor)
+            returnHint.trailingAnchor.constraint(equalTo: trailingContainer.trailingAnchor),
+            returnHint.centerYAnchor.constraint(equalTo: trailingContainer.centerYAnchor),
+            returnHint.leadingAnchor.constraint(greaterThanOrEqualTo: trailingContainer.leadingAnchor),
+            trailingContainer.topAnchor.constraint(lessThanOrEqualTo: returnHint.topAnchor),
+            trailingContainer.bottomAnchor.constraint(greaterThanOrEqualTo: returnHint.bottomAnchor)
         ])
 
         for view in [appIcon, titleRow, location, trailingContainer] as [NSView] {
@@ -116,7 +108,7 @@ final class LauncherResultCell: NSTableCellView {
     required init?(coder: NSCoder) { nil }
 
     func display(name: String, matchedIndices: Set<Int>, location: String, icon: NSImage?, tooltip: String?,
-                 isRunning: Bool, actionLabel: String, shortcutNumber: Int?,
+                 isRunning: Bool, shortcutNumber: Int?,
                  isSelected: Bool, appearance: LauncherAppearance) {
         let compact = appearance.layout == .compact
         if compact != isCompact {
@@ -147,7 +139,6 @@ final class LauncherResultCell: NSTableCellView {
 
         self.location.stringValue = location
         toolTip = tooltip
-        actionBadge.text = "\(actionLabel) ↵"
         currentShortcutText = shortcutNumber.map { "⌘\($0)" }
         shortcutHint.stringValue = currentShortcutText ?? ""
         showSelectedState(isSelected)
@@ -159,8 +150,7 @@ final class LauncherResultCell: NSTableCellView {
 
     private func showSelectedState(_ selected: Bool) {
         isRowSelected = selected
-        actionBadge.isHidden = !selected || isCompact
-        compactReturnHint.isHidden = !selected || !isCompact
+        returnHint.isHidden = !selected
         shortcutHint.isHidden = selected || currentShortcutText == nil
         applyColors()
     }
@@ -169,8 +159,7 @@ final class LauncherResultCell: NSTableCellView {
         let palette = isRowSelected ? theme.selectedPalette : theme.palette
         location.textColor = palette.subtext
         runningDot.color = palette.green
-        actionBadge.theme = theme
-        compactReturnHint.textColor = palette.accentText
+        returnHint.textColor = palette.accentText
         shortcutHint.textColor = palette.muted
         guard !matchedRanges.isEmpty else {
             name.font = nameFont
