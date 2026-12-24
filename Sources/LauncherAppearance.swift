@@ -282,6 +282,8 @@ enum LauncherLayout: String, CaseIterable {
     var listTopPadding: CGFloat { self == .compact ? 6 : 4 }
     var listBottomPadding: CGFloat { self == .compact ? 6 : 8 }
     var horizontalInset: CGFloat { self == .compact ? 8 : 10 }
+    /// Concentric with the outer panel corner radius (`cornerRadius - horizontalInset`).
+    var selectionRadius: CGFloat { cornerRadius - horizontalInset }
 
     func height(resultCount: Int) -> CGFloat {
         let rows = CGFloat(min(max(resultCount, 1), 6))

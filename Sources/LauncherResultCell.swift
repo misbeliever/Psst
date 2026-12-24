@@ -209,12 +209,15 @@ final class LauncherResultRow: NSTableRowView {
         isPressed = false
     }
 
+    private var pillRadius: CGFloat {
+        (bounds.height < 40 ? LauncherLayout.compact : .expanded).selectionRadius
+    }
+
     override func drawBackground(in dirtyRect: NSRect) {
         guard (isHovered || isPressed), !isSelected else { return }
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
         let rect = bounds.insetBy(dx: 0.5, dy: 2)
-        let radius: CGFloat = bounds.height < 40 ? 9 : 12
-        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        let path = NSBezierPath(roundedRect: rect, xRadius: pillRadius, yRadius: pillRadius)
         let fill: NSColor = isLight
             ? theme.palette.surface0.withAlphaComponent(isPressed ? 0.68 : 0.45)
             : NSColor.white.withAlphaComponent(isPressed ? 0.11 : 0.055)
@@ -226,12 +229,11 @@ final class LauncherResultRow: NSTableRowView {
         if usesFloatingSelection {
             guard isPressed else { return }
             let selection = bounds.insetBy(dx: 0.5, dy: 2)
-            let radius: CGFloat = bounds.height < 40 ? 9 : 12
             theme.palette.accent.withAlphaComponent(0.08).setFill()
-            NSBezierPath(roundedRect: selection, xRadius: radius, yRadius: radius).fill()
+            NSBezierPath(roundedRect: selection, xRadius: pillRadius, yRadius: pillRadius).fill()
             return
         }
-        theme.drawSelection(in: bounds.insetBy(dx: 0.5, dy: 2), radius: bounds.height < 40 ? 9 : 12,
+        theme.drawSelection(in: bounds.insetBy(dx: 0.5, dy: 2), radius: pillRadius,
                             appearance: effectiveAppearance, pressed: isPressed)
     }
 }

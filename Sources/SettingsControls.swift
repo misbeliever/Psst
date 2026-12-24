@@ -426,7 +426,7 @@ final class ThemeSwatchButton: SettingsButton {
         setAccessibilityRole(.radioButton)
 
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 50),
+            widthAnchor.constraint(equalToConstant: 54),
             heightAnchor.constraint(equalToConstant: 46),
             caption.centerXAnchor.constraint(equalTo: centerXAnchor),
             caption.bottomAnchor.constraint(equalTo: bottomAnchor)
@@ -453,7 +453,7 @@ final class ThemeSwatchButton: SettingsButton {
     override func mouseExited(with event: NSEvent) { hovered = false }
 
     override func draw(_ dirtyRect: NSRect) {
-        let swatchRect = NSRect(x: 5, y: 18, width: 40, height: 25)
+        let swatchRect = NSRect(x: 7, y: 18, width: 40, height: 25)
         let path = NSBezierPath(roundedRect: swatchRect, xRadius: 7, yRadius: 7)
 
         NSGraphicsContext.saveGraphicsState()

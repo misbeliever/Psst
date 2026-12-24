@@ -9,6 +9,7 @@
 - The smallest text is slightly larger, and the footer no longer repeats the Clipboard shortcut shown at the top.
 - Expanded mode now shows a quiet `↵` marker on the selected row instead of repeating the footer’s **Open** / **Switch** action badge.
 - The **Change…** and **Clear** buttons in Settings now match the active theme instead of using stock macOS button styling.
+- Tightened selected-row corner radii to stay concentric with the launcher panel, and widened Settings theme swatch spacing so labels don’t crowd.
 
 ## v0.1.4
 

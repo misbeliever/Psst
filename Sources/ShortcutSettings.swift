@@ -130,7 +130,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         let swatchStack = NSStackView(views: swatchButtons)
         swatchStack.orientation = .horizontal
         swatchStack.alignment = .centerY
-        swatchStack.spacing = 6
+        swatchStack.spacing = 8
         let themeRow = makeCardRow(left: themeLabel, right: swatchStack)
 
         let modeLabel = makePrimaryLabel("Window mode")

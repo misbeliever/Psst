@@ -415,7 +415,8 @@ final class SelectionPillView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        theme.drawSelection(in: bounds.insetBy(dx: 0.5, dy: 0.5), radius: bounds.height < 36 ? 9 : 12,
+        let layout: LauncherLayout = bounds.height < 36 ? .compact : .expanded
+        theme.drawSelection(in: bounds.insetBy(dx: 0.5, dy: 0.5), radius: layout.selectionRadius,
                             appearance: effectiveAppearance)
     }
 }
