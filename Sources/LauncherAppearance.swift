@@ -6,12 +6,62 @@ struct ThemePalette {
     let surface0: NSColor
     let surface1: NSColor
     let border: NSColor
-    let text: NSColor
-    let subtext: NSColor
-    let muted: NSColor
-    let accent: NSColor
-    let green: NSColor
+    var text: NSColor
+    var subtext: NSColor
+    var muted: NSColor
+    /// Fills, borders and the caret. Use accentText for letters.
+    var accent: NSColor
+    var green: NSColor
     let isLight: Bool
+    var accentText: NSColor
+
+    init(base: NSColor, mantle: NSColor, surface0: NSColor, surface1: NSColor, border: NSColor, text: NSColor,
+         subtext: NSColor, muted: NSColor, accent: NSColor, green: NSColor, isLight: Bool) {
+        (self.base, self.mantle, self.surface0, self.surface1, self.border) = (base, mantle, surface0, surface1, border)
+        (self.text, self.subtext, self.muted, self.accent, self.green) = (text, subtext, muted, accent, green)
+        self.isLight = isLight
+        accentText = accent
+    }
+
+    /// Makes every text colour readable on the surfaces it is drawn on: 4.5:1, or 7:1 with Increase Contrast.
+    /// Translucent glass also shows the wallpaper, so this holds exactly only for solid surfaces.
+    func readable(isLight: Bool, increaseContrast: Bool, onSelection: Bool = false) -> ThemePalette {
+        let white = SRGBColor(.white), accentFill = SRGBColor(accent), base = SRGBColor(self.base)
+        // Drawing code replaces this colour's own alpha, so it is only the hue here.
+        var surface = SRGBColor(surface0)
+        surface.alpha = 1
+        let footer = SRGBColor(mantle).over(base, alpha: 0.42)
+        // Keycaps, the version label and segments, in the launcher and on a Settings card.
+        let card = isLight ? SRGBColor(mantle).over(base, alpha: 0.74) : surface.over(base, alpha: 0.5)
+        let chip = isLight ? surface.over(card, alpha: 0.75) : white.over(card, alpha: 0.08)
+
+        let minimum = increaseContrast ? 7.0 : 4.5
+        func fix(_ color: NSColor, _ backgrounds: [SRGBColor], _ minimum: Double) -> NSColor {
+            color.readable(on: backgrounds, minimum: minimum, isLight: isLight)
+        }
+        var result = self
+        if onSelection {
+            var row = accentFill.over(base, alpha: LauncherTheme.selectionAlpha(isLight: isLight))
+            // Increase Contrast drops the shine and the badge fill in dark themes. Even white text needs that room.
+            if !isLight, !increaseContrast { row = white.over(row, alpha: LauncherTheme.selectionSheen) }
+            let badge = isLight ? accentFill.over(row, alpha: 0.16) : white.over(row, alpha: increaseContrast ? 0 : 0.11)
+            let segment = accentFill.over(chip, alpha: isLight ? 0.22 : 0.28)
+            result.text = fix(text, [row, badge, segment], minimum)
+            result.subtext = fix(subtext, [row], minimum)
+            result.muted = result.subtext
+            result.accentText = fix(accent, isLight ? [row, badge] : [row], minimum)
+            result.green = fix(green, [row], increaseContrast ? 4.5 : 3)
+        } else {
+            let accentChip = accentFill.over(footer, alpha: isLight ? 0.16 : 0.22)
+            result.text = fix(text, [base, footer, card], minimum)
+            result.subtext = fix(subtext, [base, footer, card, chip], minimum)
+            result.muted = fix(muted, [base, card, chip], minimum)
+            result.accentText = fix(accent, [base, footer, accentChip], minimum)
+            // Not text, so 3:1 is enough.
+            result.green = fix(green, [base, card], increaseContrast ? 4.5 : 3)
+        }
+        return result
+    }
 }
 
 enum LauncherTheme: String, CaseIterable {
@@ -27,15 +77,78 @@ enum LauncherTheme: String, CaseIterable {
         }
     }
 
+    static func selectionAlpha(isLight: Bool) -> Double { isLight ? 0.14 : 0.20 }
+    static let selectionSheen = 0.08
+
+    // Colours are read on every draw, so the readable versions are kept until something they depend on changes.
+    private struct PaletteKey: Hashable {
+        let theme: LauncherTheme, increaseContrast, onSelection: Bool
+        var appearance: NSAppearance.Name?
+        var accent: SRGBColor?
+    }
+    private static var paletteCache: [PaletteKey: ThemePalette] = [:]
+    static func forgetPalettes() { paletteCache = [:] }
+
+    var palette: ThemePalette { readablePalette(onSelection: false) }
+    /// The same theme for text on the selected row, which has a tinted background.
+    var selectedPalette: ThemePalette { readablePalette(onSelection: true) }
+
+    private func readablePalette(onSelection: Bool) -> ThemePalette {
+        let key = PaletteKey(theme: self, increaseContrast: DisplayOptions.increaseContrast(), onSelection: onSelection)
+        if let cached = Self.paletteCache[key] { return cached }
+        var palette = tokens
+        if self == .system {
+            // Resolved when drawn, so text follows light and dark mode and the accent colour.
+            func dynamic(_ color: KeyPath<ThemePalette, NSColor>) -> NSColor {
+                NSColor(name: nil) { appearance in systemPalette(for: appearance, key: key)[keyPath: color] }
+            }
+            palette.text = dynamic(\.text)
+            palette.subtext = dynamic(\.subtext)
+            palette.muted = dynamic(\.muted)
+            palette.green = dynamic(\.green)
+            palette.accentText = dynamic(\.accentText)
+        } else {
+            palette = palette.readable(isLight: palette.isLight, increaseContrast: key.increaseContrast, onSelection: onSelection)
+        }
+        Self.paletteCache[key] = palette
+        return palette
+    }
+
+    private func systemPalette(for appearance: NSAppearance, key: PaletteKey) -> ThemePalette {
+        var result = tokens
+        appearance.performAsCurrentDrawingAppearance {
+            var key = key
+            key.appearance = appearance.name
+            key.accent = SRGBColor(.controlAccentColor)
+            if let cached = Self.paletteCache[key] { result = cached; return }
+            result = tokens.readable(isLight: resolvedIsLight(for: appearance), increaseContrast: key.increaseContrast,
+                                     onSelection: key.onSelection)
+            // As in macOS lists, the second line of the selected row is as strong as the first.
+            if key.onSelection { result.subtext = result.text }
+            // System colours must be resolved here, while this appearance is current.
+            for color in [\ThemePalette.text, \.subtext, \.muted, \.green, \.accentText] {
+                result[keyPath: color] = SRGBColor(result[keyPath: color]).nsColor
+            }
+            Self.paletteCache[key] = result
+        }
+        return result
+    }
+
+    // quaternaryLabelColor as a visual effect view draws it. Elsewhere that colour is translucent black or white,
+    // which turns solid when a drawing method sets its alpha.
+    private static let systemSurface = NSColor(name: nil) { appearance in
+        LauncherTheme.system.resolvedIsLight(for: appearance) ? .rgb(0xe6e6e6) : .rgb(0x232323)
+    }
+
     // Official Catppuccin palette tokens from https://catppuccin.com/palette/
-    var palette: ThemePalette {
+    var tokens: ThemePalette {
         switch self {
         case .system:
             ThemePalette(
                 base: .windowBackgroundColor,
                 mantle: .controlBackgroundColor,
-                surface0: .quaternaryLabelColor.withAlphaComponent(0.18),
-                surface1: .quaternaryLabelColor.withAlphaComponent(0.28),
+                surface0: Self.systemSurface,
+                surface1: Self.systemSurface,
                 border: .separatorColor,
                 text: .labelColor,
                 subtext: .secondaryLabelColor,
@@ -108,9 +221,30 @@ enum LauncherTheme: String, CaseIterable {
         return (p.base, self == .system ? nil : p.surface0, p.text, p.subtext, p.accent)
     }
 
-    /// Text colour that is safe to store. Adding alpha to a system colour freezes it in the current light or dark mode.
-    func mutedText(alpha: CGFloat) -> NSColor {
-        self == .system ? palette.muted : palette.muted.withAlphaComponent(alpha)
+    /// The highlight behind the selected row. Increase Contrast keeps the same fill, so text stays readable,
+    /// and marks the row with a strong border instead.
+    func drawSelection(in rect: NSRect, radius: CGFloat, appearance: NSAppearance, pressed: Bool = false) {
+        let palette = palette
+        let isLight = resolvedIsLight(for: appearance)
+        let contrast = DisplayOptions.increaseContrast()
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        palette.accent.withAlphaComponent(Self.selectionAlpha(isLight: isLight) + (pressed ? 0.08 : 0)).setFill()
+        path.fill()
+
+        if !isLight, !contrast {
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            let sheen = NSGradient(starting: NSColor.white.withAlphaComponent(Self.selectionSheen),
+                                   ending: NSColor.white.withAlphaComponent(0))
+            sheen?.draw(in: NSRect(x: rect.minX, y: rect.midY, width: rect.width, height: rect.height / 2), angle: -90)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        let border = contrast
+            ? NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5) : path
+        border.lineWidth = contrast ? 2 : 1
+        (contrast ? palette.accentText : palette.accent.withAlphaComponent(isLight ? 0.36 : 0.42)).setStroke()
+        border.stroke()
     }
 
     func resolvedIsLight(for appearance: NSAppearance) -> Bool {

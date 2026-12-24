@@ -30,9 +30,6 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     let navigateLabel = NSTextField(labelWithString: "Navigate")
     let closeKey = KeycapView("Esc")
     let closeLabel = NSTextField(labelWithString: "Close")
-    let clipboardKey = KeycapView(LauncherShortcut.clipboard.displayName)
-    let clipboardHintLabel = NSTextField(labelWithString: "Clipboard")
-    let clipboardHintGroup = NSStackView()
     let statusMessage = NSTextField(labelWithString: "")
     let openTrigger = FooterActionButton()
 
@@ -163,6 +160,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         }
         runningApps.onTerminate = { [weak self] in self?.runningAppsChanged() }
         runningApps.start()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(displayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(displayOptionsChanged), name: NSColor.systemColorsDidChangeNotification, object: nil)
         refreshApplications(force: true)
     }
 
@@ -444,7 +446,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         scheduleOffscreenPrepare()
     }
 
-    private func scheduleOffscreenPrepare() {
+    func scheduleOffscreenPrepare() {
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.panel.isVisible else { return }
             if !self.resultsWarmForEmptyAppMode || self.showingClipboard || !self.search.stringValue.isEmpty || self.needsTableReload {
@@ -571,7 +573,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private var shouldUseFloatingSelection: Bool {
-        appearance.animateSelection && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        appearance.animateSelection && !DisplayOptions.reduceMotion()
     }
 
     func syncSelectionPill(animated: Bool) {

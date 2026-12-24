@@ -15,6 +15,10 @@ final class LauncherResultCell: NSTableCellView {
     private var isCompact = false
     private var isRowSelected = false
     private var currentShortcutText: String?
+    private var theme = LauncherTheme.system
+    private var nameText = ""
+    private var nameFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
+    private var matchedRanges: [NSRange] = []
 
     private lazy var expandedConstraints = [
         titleRow.bottomAnchor.constraint(equalTo: centerYAnchor, constant: -1),
@@ -45,6 +49,9 @@ final class LauncherResultCell: NSTableCellView {
 
         runningDot.translatesAutoresizingMaskIntoConstraints = false
         runningDot.isHidden = true
+        runningDot.setAccessibilityElement(true)
+        runningDot.setAccessibilityRole(.image)
+        runningDot.setAccessibilityLabel("Running")
 
         titleRow.orientation = .horizontal
         titleRow.alignment = .centerY
@@ -119,57 +126,65 @@ final class LauncherResultCell: NSTableCellView {
             self.location.font = .systemFont(ofSize: compact ? 11 : 11.5, weight: .medium)
             isCompact = compact
         }
-        let palette = appearance.theme.palette
-        let nameSize: CGFloat = compact ? 13 : 14
+        theme = appearance.theme
         iconWidth.constant = appearance.layout.iconSize
         iconHeight.constant = appearance.layout.iconSize
-        self.location.textColor = palette.subtext
-        runningDot.color = palette.green
         runningDot.isHidden = !isRunning
         appIcon.image = icon
 
-        if matchedIndices.isEmpty {
-            self.name.font = .systemFont(ofSize: nameSize, weight: .semibold)
-            self.name.textColor = palette.text
-            self.name.stringValue = name
-        } else {
-            let baseFont = NSFont.systemFont(ofSize: nameSize, weight: .semibold)
-            let matchFont = NSFont.systemFont(ofSize: nameSize, weight: .bold)
-            let attributed = NSMutableAttributedString(
-                string: name,
-                attributes: [.font: baseFont, .foregroundColor: palette.text]
-            )
-            var utf16Offset = 0
-            for (index, character) in name.enumerated() {
-                let utf16Length = character.utf16.count
-                if matchedIndices.contains(index) {
-                    attributed.addAttributes(
-                        [.foregroundColor: palette.accent, .font: matchFont],
-                        range: NSRange(location: utf16Offset, length: utf16Length)
-                    )
-                }
-                utf16Offset += utf16Length
+        let nameSize: CGFloat = compact ? 13 : 14
+        nameFont = .systemFont(ofSize: nameSize, weight: .semibold)
+        nameText = name
+        matchedRanges = []
+        var utf16Offset = 0
+        for (index, character) in name.enumerated() where !matchedIndices.isEmpty {
+            let utf16Length = character.utf16.count
+            if matchedIndices.contains(index) {
+                matchedRanges.append(NSRange(location: utf16Offset, length: utf16Length))
             }
-            self.name.attributedStringValue = attributed
+            utf16Offset += utf16Length
         }
 
         self.location.stringValue = location
         toolTip = tooltip
-
-        actionBadge.theme = appearance.theme
         actionBadge.text = "\(actionLabel) ↵"
-        compactReturnHint.textColor = palette.accent
-        shortcutHint.textColor = appearance.theme.mutedText(alpha: 0.82)
         currentShortcutText = shortcutNumber.map { "⌘\($0)" }
         shortcutHint.stringValue = currentShortcutText ?? ""
-        setSelectedState(isSelected)
+        showSelectedState(isSelected)
     }
 
     func setSelectedState(_ selected: Bool) {
+        if selected != isRowSelected { showSelectedState(selected) }
+    }
+
+    private func showSelectedState(_ selected: Bool) {
         isRowSelected = selected
         actionBadge.isHidden = !selected || isCompact
         compactReturnHint.isHidden = !selected || !isCompact
         shortcutHint.isHidden = selected || currentShortcutText == nil
+        applyColors()
+    }
+
+    private func applyColors() {
+        let palette = isRowSelected ? theme.selectedPalette : theme.palette
+        location.textColor = palette.subtext
+        runningDot.color = palette.green
+        actionBadge.theme = theme
+        compactReturnHint.textColor = palette.accentText
+        shortcutHint.textColor = palette.muted
+        guard !matchedRanges.isEmpty else {
+            name.font = nameFont
+            name.textColor = palette.text
+            name.stringValue = nameText
+            return
+        }
+        let attributed = NSMutableAttributedString(string: nameText,
+                                                   attributes: [.font: nameFont, .foregroundColor: palette.text])
+        let matchFont = NSFont.systemFont(ofSize: nameFont.pointSize, weight: .bold)
+        for range in matchedRanges {
+            attributed.addAttributes([.foregroundColor: palette.accentText, .font: matchFont], range: range)
+        }
+        name.attributedStringValue = attributed
     }
 }
 
@@ -227,36 +242,7 @@ final class LauncherResultRow: NSTableRowView {
             NSBezierPath(roundedRect: selection, xRadius: radius, yRadius: radius).fill()
             return
         }
-        let palette = theme.palette
-        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let selection = bounds.insetBy(dx: 0.5, dy: 2)
-        let radius: CGFloat = bounds.height < 40 ? 9 : 12
-        let path = NSBezierPath(roundedRect: selection, xRadius: radius, yRadius: radius)
-
-        let baseAlpha: CGFloat
-        if contrast {
-            baseAlpha = isLight ? 0.30 : 0.36
-        } else {
-            baseAlpha = isLight ? 0.14 : 0.20
-        }
-        let fillAlpha = isPressed ? min(0.45, baseAlpha + 0.08) : baseAlpha
-        palette.accent.withAlphaComponent(fillAlpha).setFill()
-        path.fill()
-
-        if !isLight {
-            NSGraphicsContext.saveGraphicsState()
-            path.addClip()
-            let sheen = NSGradient(starting: NSColor.white.withAlphaComponent(0.08),
-                                   ending: NSColor.white.withAlphaComponent(0.0))
-            sheen?.draw(in: NSRect(x: selection.minX, y: selection.midY,
-                                   width: selection.width, height: selection.height / 2), angle: -90)
-            NSGraphicsContext.restoreGraphicsState()
-        }
-
-        let borderAlpha: CGFloat = contrast ? 0.65 : (isLight ? 0.36 : 0.42)
-        palette.accent.withAlphaComponent(borderAlpha).setStroke()
-        path.lineWidth = 1
-        path.stroke()
+        theme.drawSelection(in: bounds.insetBy(dx: 0.5, dy: 2), radius: bounds.height < 40 ? 9 : 12,
+                            appearance: effectiveAppearance, pressed: isPressed)
     }
 }

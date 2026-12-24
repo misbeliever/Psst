@@ -387,6 +387,203 @@ private func checkSystemThemeColors() {
     }
 }
 
+/// Runs a check as if these macOS accessibility settings were on.
+private func withDisplayOptions(contrast: Bool = false, reduceMotion: Bool = false, _ body: () -> Void) {
+    let saved = (DisplayOptions.increaseContrast, DisplayOptions.reduceMotion)
+    defer { (DisplayOptions.increaseContrast, DisplayOptions.reduceMotion) = saved }
+    DisplayOptions.increaseContrast = { contrast }
+    DisplayOptions.reduceMotion = { reduceMotion }
+    body()
+}
+
+/// Draws a view on an opaque background and returns the colour of a pixel, counted from the top left.
+/// Reads the raw bytes, because NSBitmapImageRep.colorAt converts to another colour space.
+private func pixels(of view: NSView, size: NSSize, on background: NSColor, appearance: NSAppearance) -> (Int, Int) -> NSColor {
+    let width = Int(size.width), height = Int(size.height)
+    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    view.frame = NSRect(origin: .zero, size: size)
+    view.appearance = appearance
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    appearance.performAsCurrentDrawingAppearance {
+        background.setFill()
+        view.bounds.fill()
+        view.draw(view.bounds)
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+    return { x, y in
+        let pixel = bytes + (y * width + x) * 4
+        return NSColor(srgbRed: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
+    }
+}
+
+private func checkReadability() {
+    // Measured here from scratch, so a mistake in the app's own contrast maths can't hide itself.
+    func parts(_ color: NSColor) -> [Double] {
+        let c = color.usingColorSpace(.sRGB)!
+        return [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent].map(Double.init)
+    }
+    func ratio(_ text: NSColor, _ background: NSColor) -> Double {
+        let t = parts(text), b = parts(background)
+        func light(_ c: [Double]) -> Double {
+            zip(c, [0.2126, 0.7152, 0.0722]).map { v, w in w * (v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)) }.reduce(0, +)
+        }
+        let first = light((0..<3).map { t[$0] * t[3] + b[$0] * (1 - t[3]) }), second = light(Array(b[0..<3]))
+        return (max(first, second) + 0.05) / (min(first, second) + 0.05)
+    }
+    func solid(_ color: NSColor) -> NSColor { color.usingColorSpace(.sRGB)! }
+
+    for theme in LauncherTheme.allCases {
+        // The launcher and Settings draw on a visual effect view, which uses these versions of the system colours.
+        // The plain versions must work too.
+        let modes: [NSAppearance.Name] = theme == .system ? [.aqua, .darkAqua, .vibrantLight, .vibrantDark]
+            : [theme.palette.isLight ? .vibrantLight : .vibrantDark]
+        for mode in modes {
+            let appearance = NSAppearance(named: mode)!
+            var normalRow: [Double] = []
+            for contrast in [false, true] {
+                withDisplayOptions(contrast: contrast) {
+                    appearance.performAsCurrentDrawingAppearance {
+                        let palette = theme.palette, base = solid(palette.base), minimum = contrast ? 7.0 : 4.5
+                        let pill = SelectionPillView()
+                        pill.theme = theme
+                        let row = pixels(of: pill, size: NSSize(width: 60, height: 44), on: base, appearance: appearance)
+                        let selected = theme.selectedPalette
+                        for (name, color, onRow) in [("text", palette.text, selected.text), ("subtext", palette.subtext, selected.subtext),
+                                                     ("accent", palette.accentText, selected.accentText)] {
+                            precondition(ratio(color, base) >= minimum, "\(theme) \(mode.rawValue) \(name) is hard to read")
+                            // Top, middle and bottom of the selected row, away from its border.
+                            for y in [5, 22, 38] {
+                                precondition(ratio(onRow, row(30, y)) >= minimum - 0.05,
+                                             "\(theme) \(mode.rawValue) \(name) is hard to read on the selected row")
+                            }
+                        }
+                        precondition(ratio(palette.muted, base) >= minimum, "\(theme) \(mode.rawValue) hints are hard to read")
+                        precondition(ratio(palette.green, base) >= 3, "\(theme) \(mode.rawValue) running dot is hard to see")
+                        let accentKeycap = KeycapView("↵"), badge = SelectedActionBadge()
+                        accentKeycap.isAccent = true
+                        badge.appearance = appearance
+                        for (name, view) in [("keycap", KeycapView("Esc") as NSView), ("version", VersionPillView("v1")),
+                                             ("accent keycap", accentKeycap), ("action badge", badge)] {
+                            (view as? KeycapView)?.theme = theme
+                            (view as? VersionPillView)?.theme = theme
+                            (view as? SelectedActionBadge)?.theme = theme
+                            let base = view === badge ? row(30, 22) : base
+                            let label = view.subviews.compactMap { $0 as? NSTextField }.first!
+                            let chip = pixels(of: view, size: NSSize(width: 60, height: 20), on: base, appearance: appearance)
+                            precondition(ratio(label.textColor!, chip(30, 10)) >= minimum - 0.05,
+                                         "\(theme) \(mode.rawValue) \(name) is hard to read")
+                        }
+                        let border = ratio(row(30, 1), base)
+                        let onRow = [selected.text, selected.subtext, selected.accentText].map { ratio($0, row(30, 22)) }
+                        if contrast {
+                            precondition(zip(onRow, normalRow).allSatisfy { $0 >= $1 - 0.05 }, "Increase Contrast must not lower contrast in \(theme)")
+                            precondition(border >= 4.5, "Increase Contrast must outline the selected row in \(theme)")
+                        }
+                        normalRow = onRow
+                    }
+                }
+            }
+        }
+    }
+
+    for mode in [NSAppearance.Name.vibrantLight, .vibrantDark] {
+        NSAppearance(named: mode)!.performAsCurrentDrawingAppearance {
+            let selected = LauncherTheme.system.selectedPalette
+            precondition(ratio(selected.subtext, solid(selected.base)) > 7 && ratio(selected.subtext, solid(selected.base))
+                         == ratio(selected.text, solid(selected.base)), "The selected row's second line must stay strong")
+        }
+    }
+
+    // The System theme uses whatever accent colour the user picked.
+    for mode in [NSAppearance.Name.vibrantLight, .vibrantDark] {
+        NSAppearance(named: mode)!.performAsCurrentDrawingAppearance {
+            for accent in [NSColor.systemBlue, .systemPurple, .systemPink, .systemRed, .systemOrange, .systemYellow, .systemGreen, .systemGray] {
+                var tokens = LauncherTheme.system.tokens
+                tokens.accent = accent
+                let isLight = mode == .vibrantLight, base = solid(tokens.base)
+                let row = base.blended(withFraction: isLight ? 0.14 : 0.20, of: solid(accent))!
+                for (background, onSelection) in [(base, false), (row, true)] {
+                    let palette = tokens.readable(isLight: isLight, increaseContrast: false, onSelection: onSelection)
+                    precondition(ratio(palette.accentText, background) >= 4.5, "Matched letters are hard to read with \(accent)")
+                }
+            }
+        }
+    }
+}
+
+private func checkVoiceOver() {
+    let probe = SettingsActionProbe()
+    let launcher = Launcher()
+    launcher.configurePanel()
+    let buttons: [(LauncherButton, String, NSAccessibility.Role)] = [
+        (launcher.openTrigger, "Open", .button), (launcher.peekBadge, "Open Psst Settings", .button),
+        (launcher.clipboardPill, "Clipboard History", .checkBox)
+    ]
+    for (index, (button, label, role)) in buttons.enumerated() {
+        button.target = probe
+        button.action = #selector(SettingsActionProbe.activate(_:))
+        button.isEnabled = true
+        precondition(button.isAccessibilityElement() && button.accessibilityRole() == role && button.accessibilityLabel() == label,
+                     "VoiceOver must find the \(label) button")
+        precondition(button.accessibilityPerformPress() && probe.count == index + 1, "VoiceOver must be able to press \(label)")
+        button.isEnabled = false
+        precondition(!button.isAccessibilityEnabled() && !button.accessibilityPerformPress() && probe.count == index + 1)
+    }
+    launcher.openTrigger.titleText = "Switch"
+    precondition(launcher.openTrigger.accessibilityLabel() == "Switch")
+    launcher.clipboardPill.isActive = true
+    precondition(launcher.clipboardPill.accessibilityValue() as? Int == 1)
+
+    // What VoiceOver can reach inside a row.
+    func spoken(_ element: Any) -> [String] {
+        guard let element = element as? NSAccessibilityProtocol else { return [] }
+        if (element as? NSView)?.isHidden == true { return [] }
+        return [element.accessibilityLabel()].compactMap { $0 } + (element.accessibilityChildren() ?? []).flatMap(spoken)
+    }
+    for running in [true, false] {
+        let cell = LauncherResultCell(frame: NSRect(x: 0, y: 0, width: 560, height: 48))
+        cell.display(name: "Mail", matchedIndices: [], location: "Applications", icon: nil, tooltip: nil, isRunning: running,
+                     actionLabel: "Open", shortcutNumber: 1, isSelected: false,
+                     appearance: LauncherAppearance(theme: .mocha, layout: .expanded))
+        precondition(spoken(cell).contains("Running") == running, "VoiceOver must say which apps are running")
+    }
+}
+
+private func checkDisplayOptionChanges() {
+    _ = NSApplication.shared
+    let launcher = Launcher()
+    launcher.appearance = LauncherAppearance(theme: .latte, layout: .expanded)
+    launcher.refreshing = true
+    withDisplayOptions {
+        launcher.configurePanel()
+        launcher.applications = [Application(name: "Zebra", url: URL(fileURLWithPath: "/Zebra.app"))]
+        launcher.updateResults()
+        precondition(!launcher.selectionPill.isHidden)
+    }
+    func rowDrawsSelection() -> Bool {
+        !(launcher.table.rowView(atRow: 0, makeIfNecessary: true) as! LauncherResultRow).usesFloatingSelection
+    }
+    func waitUntil(_ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        return condition()
+    }
+    withDisplayOptions(contrast: true, reduceMotion: true) {
+        let before = launcher.emptyMessage.textColor!
+        launcher.displayOptionsChanged()
+        precondition(waitUntil { launcher.selectionPill.isHidden && rowDrawsSelection() },
+                     "Reduce Motion must keep the selected row highlighted")
+        precondition(launcher.emptyMessage.textColor != before, "Increase Contrast must apply without a restart")
+    }
+    withDisplayOptions {
+        launcher.displayOptionsChanged()
+        precondition(waitUntil { !launcher.selectionPill.isHidden && !rowDrawsSelection() })
+    }
+}
+
 private func checkShortcutFailureIsReported() {
     _ = NSApplication.shared
     let modifiers = UInt32(controlKey | optionKey | shiftKey | cmdKey)
@@ -707,6 +904,9 @@ enum PsstChecks {
             try checkApplicationDiscovery()
             try checkLaunching()
             checkSystemThemeColors()
+            checkReadability()
+            checkVoiceOver()
+            checkDisplayOptionChanges()
             print("Search, discovery, launching, history, shortcut, appearance, window position, and refresh selection checks passed")
         }
     }

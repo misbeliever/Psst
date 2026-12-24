@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.5
+
+- VoiceOver can now find and press the **Open**, **Clipboard History** and Settings buttons in the launcher, and says which apps are running.
+- Text is easier to read in every theme, including matched letters with a yellow, green or orange accent color.
+- **Increase Contrast** now makes the selected row clearer, with a strong outline and a solid background. Before, it made the text harder to read.
+- Changes to Increase Contrast, Reduce Motion, Reduce Transparency and the accent color apply right away. Turning on Reduce Motion no longer hides the selected row.
+- The smallest text is slightly larger, and the footer no longer repeats the Clipboard shortcut shown at the top.
+
 ## v0.1.4
 
 - Safari now appears even when it isn’t running. Keychain Access and other macOS utilities are listed too.

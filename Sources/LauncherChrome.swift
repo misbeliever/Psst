@@ -9,9 +9,9 @@ final class LauncherSurface: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let palette = theme.palette
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
-        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let alpha = CGFloat(reduceTransparency ? 1.0 : opacity)
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let contrast = DisplayOptions.increaseContrast()
+        let solid = DisplayOptions.reduceTransparency() || contrast
+        let alpha = CGFloat(solid ? 1.0 : opacity)
 
         let shape = NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius)
         NSGraphicsContext.saveGraphicsState()
@@ -21,7 +21,7 @@ final class LauncherSurface: NSView {
         bounds.fill()
 
         // Delicate top-down Liquid Glass sheen — subtly tinted with the theme accent on Catppuccin themes.
-        if !reduceTransparency {
+        if !solid {
             let sheenAlpha: CGFloat = isLight
                 ? max(0.08, (1.0 - alpha) * 0.28)
                 : max(0.05, (1.0 - alpha) * 0.16)
@@ -131,7 +131,7 @@ final class KeycapView: NSView {
 
     private func updateStyle() {
         let palette = theme.palette
-        label.textColor = isAccent ? palette.accent : palette.subtext
+        label.textColor = isAccent ? palette.accentText : palette.subtext
         needsDisplay = true
     }
 
@@ -161,7 +161,27 @@ final class KeycapView: NSView {
     }
 }
 
-final class ActionPillButton: NSControl {
+/// A custom-drawn button. A plain NSControl is invisible to VoiceOver.
+class LauncherButton: NSControl {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func isAccessibilityEnabled() -> Bool { isEnabled }
+    // The button speaks for the labels and keycaps inside it.
+    override func accessibilityChildren() -> [Any]? { [] }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, let action else { return false }
+        return sendAction(action, to: target)
+    }
+}
+
+final class ActionPillButton: LauncherButton {
     private let stack = NSStackView()
     private let iconView = NSImageView()
     private let textLabel = NSTextField(labelWithString: "")
@@ -170,6 +190,7 @@ final class ActionPillButton: NSControl {
 
     var theme: LauncherTheme = .system { didSet { updateStyle() } }
     var isActive = false { didSet { updateStyle() } }
+    override func accessibilityValue() -> Any? { isActive ? 1 : 0 }
     var cornerRadius: CGFloat = 11 { didSet { needsDisplay = true } }
 
     init(title: String, symbolName: String? = nil, fontSize: CGFloat = 11.5) {
@@ -196,6 +217,7 @@ final class ActionPillButton: NSControl {
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: 4)
         ])
+        setAccessibilityRole(.checkBox)
         updateStyle()
     }
 
@@ -225,7 +247,7 @@ final class ActionPillButton: NSControl {
 
     private func updateStyle() {
         let palette = theme.palette
-        let fg = isActive ? palette.accent : palette.subtext
+        let fg = isActive ? palette.accentText : palette.subtext
         textLabel.textColor = fg
         iconView.contentTintColor = fg
         needsDisplay = true
@@ -270,7 +292,7 @@ final class RunningDotView: NSView {
     }
 }
 
-final class FooterActionButton: NSControl {
+final class FooterActionButton: LauncherButton {
     private let actionLabel = NSTextField(labelWithString: "Open")
     private let returnKey = KeycapView("↵")
     private var hovered = false { didSet { updateAlpha() } }
@@ -302,7 +324,7 @@ final class FooterActionButton: NSControl {
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
-        setAccessibilityRole(.button)
+        setAccessibilityLabel(actionLabel.stringValue)
         updateStyle()
     }
 
@@ -344,9 +366,8 @@ final class FooterActionButton: NSControl {
 
     private func updateStyle() {
         actionLabel.font = .systemFont(ofSize: isCompact ? 11.5 : 12, weight: .semibold)
-        actionLabel.textColor = theme.palette.accent
+        actionLabel.textColor = theme.palette.accentText
         returnKey.theme = theme
-        returnKey.fontSize = isCompact ? 10 : 10.5
         updateAlpha()
     }
 }
@@ -394,35 +415,7 @@ final class SelectionPillView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let palette = theme.palette
-        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let radius: CGFloat = bounds.height < 36 ? 9 : 12
-        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-
-        let fillAlpha: CGFloat
-        if contrast {
-            fillAlpha = isLight ? 0.30 : 0.36
-        } else {
-            fillAlpha = isLight ? 0.14 : 0.20
-        }
-        palette.accent.withAlphaComponent(fillAlpha).setFill()
-        path.fill()
-
-        if !isLight {
-            NSGraphicsContext.saveGraphicsState()
-            path.addClip()
-            let sheen = NSGradient(starting: NSColor.white.withAlphaComponent(0.08),
-                                   ending: NSColor.white.withAlphaComponent(0.0))
-            sheen?.draw(in: NSRect(x: rect.minX, y: rect.midY,
-                                   width: rect.width, height: rect.height / 2), angle: -90)
-            NSGraphicsContext.restoreGraphicsState()
-        }
-
-        let borderAlpha: CGFloat = contrast ? 0.65 : (isLight ? 0.36 : 0.42)
-        palette.accent.withAlphaComponent(borderAlpha).setStroke()
-        path.lineWidth = 1
-        path.stroke()
+        theme.drawSelection(in: bounds.insetBy(dx: 0.5, dy: 0.5), radius: bounds.height < 36 ? 9 : 12,
+                            appearance: effectiveAppearance)
     }
 }

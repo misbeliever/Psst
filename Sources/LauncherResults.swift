@@ -533,9 +533,9 @@ final class SelectedActionBadge: NSView {
     }
 
     private func updateStyle() {
-        let palette = theme.palette
+        let palette = theme.selectedPalette
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
-        label.textColor = isLight ? palette.accent : palette.text
+        label.textColor = isLight ? palette.accentText : palette.text
         needsDisplay = true
     }
 
@@ -548,7 +548,7 @@ final class SelectedActionBadge: NSView {
 
         let fill: NSColor = isLight
             ? palette.accent.withAlphaComponent(0.16)
-            : NSColor.white.withAlphaComponent(0.11)
+            : NSColor.white.withAlphaComponent(DisplayOptions.increaseContrast() ? 0 : 0.11)
         let border: NSColor = isLight
             ? palette.accent.withAlphaComponent(0.36)
             : NSColor.white.withAlphaComponent(0.22)

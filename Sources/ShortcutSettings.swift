@@ -366,6 +366,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         setControlsActive(true)
     }
 
+    func redraw() { applyTheme(currentAppearance) }
+
     private func setControlsActive(_ active: Bool) {
         for swatch in swatchButtons { swatch.isWindowActive = active }
         layoutControl.isWindowActive = active

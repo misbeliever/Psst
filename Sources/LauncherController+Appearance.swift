@@ -57,7 +57,7 @@ extension Launcher {
         clipboardPill.target = self
         clipboardPill.action = #selector(toggleClipboardFromPill)
         clipboardPill.toolTip = "Clipboard History (\(LauncherShortcut.clipboard.displayName))"
-        clipboardPill.setAccessibilityLabel("Toggle Clipboard History")
+        clipboardPill.setAccessibilityLabel("Clipboard History")
         clipboardPill.translatesAutoresizingMaskIntoConstraints = false
 
         peekBadge.target = self
@@ -94,7 +94,7 @@ extension Launcher {
 
         // Quiet section header
         sectionHeader.translatesAutoresizingMaskIntoConstraints = false
-        sectionLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        sectionLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         sectionLabel.translatesAutoresizingMaskIntoConstraints = false
         sectionHeader.addSubview(sectionLabel)
         NSLayoutConstraint.activate([
@@ -143,7 +143,7 @@ extension Launcher {
         ])
 
         // Sculpted footer bar with tactile keycaps
-        for label in [navigateLabel, closeLabel, clipboardHintLabel, statusMessage] {
+        for label in [navigateLabel, closeLabel, statusMessage] {
             label.font = .systemFont(ofSize: 11, weight: .medium)
             label.lineBreakMode = .byTruncatingTail
         }
@@ -159,18 +159,11 @@ extension Launcher {
         closeGroup.alignment = .centerY
         closeGroup.spacing = 6
 
-        clipboardHintGroup.orientation = .horizontal
-        clipboardHintGroup.alignment = .centerY
-        clipboardHintGroup.spacing = 6
-        clipboardHintGroup.addArrangedSubview(clipboardKey)
-        clipboardHintGroup.addArrangedSubview(clipboardHintLabel)
-
         hintStack.orientation = .horizontal
         hintStack.alignment = .centerY
         hintStack.spacing = 14
         hintStack.addArrangedSubview(navGroup)
         hintStack.addArrangedSubview(closeGroup)
-        hintStack.addArrangedSubview(clipboardHintGroup)
         hintStack.addArrangedSubview(statusMessage)
         hintStack.translatesAutoresizingMaskIntoConstraints = false
 
@@ -242,15 +235,28 @@ extension Launcher {
                 updateResults()
                 if previewingFromSettings { positionPreviewNextToSettings() }
             } else if themeChanged || slideChanged {
-                let selected = table.selectedRow
-                suppressNextSelectionSlide = true
-                table.reloadData()
-                if results.indices.contains(selected) {
-                    table.selectRowIndexes(IndexSet(integer: selected), byExtendingSelection: false)
-                }
-                syncSelectionPill(animated: false)
+                redrawRows()
             }
         }
+    }
+
+    private func redrawRows() {
+        let selected = table.selectedRow
+        suppressNextSelectionSlide = true
+        table.reloadData()
+        if results.indices.contains(selected) {
+            table.selectRowIndexes(IndexSet(integer: selected), byExtendingSelection: false)
+        }
+        syncSelectionPill(animated: false)
+    }
+
+    /// Increase Contrast, Reduce Motion, Reduce Transparency or the accent colour changed while Psst is running.
+    @objc func displayOptionsChanged() {
+        settingsIconCache = nil
+        LauncherTheme.forgetPalettes()
+        applyAppearance()
+        if settingsLoaded { settings.redraw() }
+        if panel.isVisible { redrawRows() } else { scheduleOffscreenPrepare() }
     }
 
     func showSettingsPreview() {
@@ -335,12 +341,11 @@ extension Launcher {
 
         emptyMessage.textColor = palette.subtext
         statusMessage.textColor = palette.subtext
-        for label in [navigateLabel, closeLabel, clipboardHintLabel] {
+        for label in [navigateLabel, closeLabel] {
             label.textColor = palette.subtext
         }
-        for keycap in [navigateKey, closeKey, clipboardKey] {
+        for keycap in [navigateKey, closeKey] {
             keycap.theme = theme
-            keycap.fontSize = compact ? 10 : 10.5
         }
         openTrigger.theme = theme
         openTrigger.isCompact = compact
@@ -356,7 +361,7 @@ extension Launcher {
         let font = NSFont.systemFont(ofSize: appearance.layout == .compact ? 16 : 21, weight: .regular)
         search.placeholderAttributedString = NSAttributedString(
             string: prompt,
-            attributes: [.foregroundColor: appearance.theme.mutedText(alpha: 0.75), .font: font]
+            attributes: [.foregroundColor: appearance.theme.palette.muted, .font: font]
         )
         search.setAccessibilityLabel(prompt)
     }
@@ -371,7 +376,6 @@ extension Launcher {
         let enabled = clipboard.isEnabled
         clipboardPill.isHidden = !enabled
         clipboardPill.isActive = showingClipboard
-        clipboardHintGroup.isHidden = !enabled || showingClipboard || appearance.layout == .compact
     }
 
     func updateSectionHeaderText() {
@@ -389,8 +393,8 @@ extension Launcher {
         sectionLabel.attributedStringValue = NSAttributedString(
             string: title,
             attributes: [
-                .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
-                .foregroundColor: appearance.theme.mutedText(alpha: 0.85),
+                .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                .foregroundColor: appearance.theme.palette.muted,
                 .kern: 0.9
             ]
         )

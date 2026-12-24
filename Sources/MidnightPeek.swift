@@ -11,7 +11,7 @@ final class MidnightPeek: NSView {
     override var isFlipped: Bool { true }
 
     override func mouseMoved(with event: NSEvent) {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { resetGaze(); return }
+        guard !DisplayOptions.reduceMotion() else { resetGaze(); return }
         let pointer = convert(event.locationInWindow, from: nil)
         let direction = NSPoint(x: pointer.x - bounds.midX, y: pointer.y - bounds.height * 0.62)
         let nextGaze = Self.eyeOffset(toward: direction)
@@ -182,7 +182,7 @@ final class MidnightPeek: NSView {
     }
 }
 
-final class MidnightPeekMark: NSControl {
+final class MidnightPeekMark: LauncherButton {
     var theme: LauncherTheme = .system {
         didSet { needsDisplay = true }
     }
@@ -197,7 +197,6 @@ final class MidnightPeekMark: NSControl {
         super.init(frame: frame)
         toolTip = "Open Psst Settings (⌘,)"
         setAccessibilityLabel("Open Psst Settings")
-        setAccessibilityRole(.button)
     }
 
     required init?(coder: NSCoder) { nil }

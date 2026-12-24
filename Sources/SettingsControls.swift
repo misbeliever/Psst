@@ -253,9 +253,9 @@ final class ThemeSegmentedControl: NSSegmentedControl {
 
             let textColor: NSColor
             if isSelected {
-                textColor = isLight ? accent : palette.text.withAlphaComponent(isWindowActive ? 1.0 : 0.82)
+                textColor = theme.selectedPalette.text.withAlphaComponent(isWindowActive ? 1.0 : 0.82)
             } else {
-                textColor = palette.subtext.withAlphaComponent(isWindowActive ? 0.92 : 0.72)
+                textColor = palette.subtext.withAlphaComponent(isWindowActive ? 1.0 : 0.72)
             }
             let font = NSFont.systemFont(ofSize: 12, weight: isSelected ? .semibold : .medium)
             let attributed = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: textColor])
@@ -311,7 +311,7 @@ final class ThemeSwatchButton: SettingsButton {
         title = theme.title
         focusRingType = .exterior
         caption.stringValue = theme.title
-        caption.font = .systemFont(ofSize: 10.5, weight: .medium)
+        caption.font = .systemFont(ofSize: 11, weight: .medium)
         caption.alignment = .center
         caption.translatesAutoresizingMaskIntoConstraints = false
         caption.setAccessibilityElement(false)
@@ -334,7 +334,7 @@ final class ThemeSwatchButton: SettingsButton {
     private func updateCaption() {
         let palette = activeTheme.palette
         caption.textColor = isChosen ? palette.text : palette.muted
-        caption.font = .systemFont(ofSize: 10.5, weight: isChosen ? .semibold : .medium)
+        caption.font = .systemFont(ofSize: 11, weight: isChosen ? .semibold : .medium)
     }
 
     override func updateTrackingAreas() {
@@ -408,7 +408,7 @@ final class VersionPillView: NSView {
     init(_ version: String) {
         super.init(frame: .zero)
         label.stringValue = version
-        label.font = .monospacedSystemFont(ofSize: 10.5, weight: .medium)
+        label.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         NSLayoutConstraint.activate([
