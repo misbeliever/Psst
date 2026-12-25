@@ -34,6 +34,14 @@ brew install --formula misbeliever/tap/psst
 psst
 ```
 
+The formula keeps Psst in Homebrew’s folder, so it doesn’t appear in Applications. To show it there, add a link once:
+
+```sh
+ln -s "$(brew --prefix psst)/libexec/Psst.app" /Applications/
+```
+
+The link always opens the installed version, so you don’t need to repeat this after updates, and macOS doesn’t ask for **Open Anyway**. If you see `File exists`, quit Psst, move the old Psst in Applications to the Trash, then run the command again.
+
 <details>
 <summary>Install the prebuilt app in Applications instead</summary>
 
@@ -57,12 +65,12 @@ If the button is missing, try opening Psst again, then return to Privacy & Secur
 <details>
 <summary>Update Psst</summary>
 
-- **Formula** — Run `brew upgrade --formula psst`. A running Psst switches to the new build automatically. If Psst was closed, it stays closed.
+- **Formula** — Run `brew upgrade --formula psst`. A running Psst switches to the new build automatically. If Psst was closed, it stays closed. The Applications link needs no changes.
 - **Cask** — Run `brew upgrade --cask psst`. Homebrew asks a running copy of Psst to quit before replacing it. If it doesn’t reopen, run `open /Applications/Psst.app`. macOS may ask for **Open Anyway** again.
 
 **Upgrading from 0.1.0 or 0.1.1?** Quit Psst manually before upgrading. If both copies are running, quit both. After upgrading, run `psst` for the formula or open Psst from Applications for the cask.
 
-If you used **Open at login** with the 0.1.0 formula, turn it on again after upgrading. Turn it off before uninstalling either version to remove Psst’s login agent.
+If you used **Open at login** with the 0.1.0 formula, turn it on again after upgrading. Turn it off before uninstalling either version to remove Psst’s login agent. If you added the Applications link, move it to the Trash too.
 
 </details>
 
