@@ -178,6 +178,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         statusMessage.font = .systemFont(ofSize: 11.5, weight: .regular)
         statusMessage.maximumNumberOfLines = 1
         statusMessage.lineBreakMode = .byTruncatingTail
+        statusMessage.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         statusDot.translatesAutoresizingMaskIntoConstraints = false
         let statusRow = NSStackView(views: [statusDot, statusMessage])
         statusRow.orientation = .horizontal
@@ -195,8 +196,10 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
         recordButton.target = self
         recordButton.action = #selector(beginRecording)
+        recordButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         recordButton.setAccessibilityLabel("Change global shortcut")
 
+        shortcutKeysStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         let shortcutRight = NSStackView(views: [shortcutKeysStack, recordButton])
         shortcutRight.orientation = .horizontal
         shortcutRight.alignment = .centerY
@@ -533,6 +536,12 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         }
     }
 
+    private func setStatus(_ text: String, dotColor: NSColor, tooltip: String? = nil) {
+        statusDot.color = dotColor
+        statusMessage.stringValue = text
+        statusMessage.toolTip = tooltip ?? text
+    }
+
     @objc private func beginRecording() {
         if monitor != nil {
             stopRecording()
@@ -541,9 +550,9 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         recordButton.title = "Cancel"
         recordButton.isAccent = true
         recordButton.setAccessibilityLabel("Cancel shortcut recording")
-        statusDot.color = currentAppearance.theme.palette.accent
-        statusMessage.stringValue = "Press a shortcut (Esc to cancel)"
-        statusMessage.toolTip = "Press any shortcut (e.g. ⌃Space, ⌘Space). Esc to cancel."
+        setStatus("Press a shortcut (Esc to cancel)",
+                  dotColor: currentAppearance.theme.palette.accent,
+                  tooltip: "Press any shortcut (e.g. ⌃Space, ⌘Space). Esc to cancel.")
         announce("Press any shortcut, or Escape to cancel.")
         symbolicHotKeyToken = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -553,14 +562,12 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
                 self.stopRecording()
             } else if let candidate = LauncherShortcut(event: event) {
                 if candidate.isReservedSystemCommand {
-                    self.statusDot.color = .systemOrange
                     let msg = "Reserved for macOS commands. Try another."
-                    self.statusMessage.stringValue = msg
+                    self.setStatus(msg, dotColor: .systemOrange)
                     self.announce(msg)
                 } else if self.clipboard.isEnabled, candidate.conflicts(with: .clipboard) {
-                    self.statusDot.color = .systemOrange
                     let msg = "Used by Clipboard History. Try another."
-                    self.statusMessage.stringValue = msg
+                    self.setStatus(msg, dotColor: .systemOrange)
                     self.announce(msg)
                 } else {
                     if let token = self.symbolicHotKeyToken {
@@ -574,16 +581,14 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
                         self.showClipboardSettings(shortcutRegistered: self.updateClipboard())
                     } else {
                         self.symbolicHotKeyToken = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
-                        self.statusDot.color = .systemOrange
                         let msg = "That shortcut is unavailable. Try another."
-                        self.statusMessage.stringValue = msg
+                        self.setStatus(msg, dotColor: .systemOrange)
                         self.announce(msg)
                     }
                 }
             } else {
-                self.statusDot.color = .systemOrange
                 let msg = "Include Control, Option, or Command."
-                self.statusMessage.stringValue = msg
+                self.setStatus(msg, dotColor: .systemOrange)
                 self.announce(msg)
             }
             return nil
@@ -624,10 +629,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
     private func showCurrentShortcut() {
         rebuildShortcutKeycaps()
-        statusDot.color = isRegistered ? currentAppearance.theme.palette.green : .systemOrange
-        statusMessage.stringValue = isRegistered
-            ? "Active across all apps"
-            : "Shortcut unavailable. Choose another."
+        setStatus(isRegistered ? "Active across all apps" : "Shortcut unavailable. Choose another.",
+                  dotColor: isRegistered ? currentAppearance.theme.palette.green : .systemOrange)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

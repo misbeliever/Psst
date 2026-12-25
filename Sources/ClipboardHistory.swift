@@ -48,8 +48,9 @@ final class ClipboardHistory {
         } else if let legacy = defaults.stringArray(forKey: Self.entriesKey) {
             entries = legacy
             if self.storageURL != nil {
-                persistEntries()
-                defaults.removeObject(forKey: Self.entriesKey)
+                if persistEntries() {
+                    defaults.removeObject(forKey: Self.entriesKey)
+                }
             }
         } else {
             entries = []
@@ -132,11 +133,10 @@ final class ClipboardHistory {
         let change = board.changeCount
         guard change != lastChange else { return }
         lastChange = change
-        if let sourceID = board.string(forType: Self.sourceType), Self.ignoredSourceBundleIDs.contains(sourceID) {
-            return
-        }
-        if let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-           Self.ignoredSourceBundleIDs.contains(frontID) {
+        if let sourceID = board.string(forType: Self.sourceType) {
+            if Self.ignoredSourceBundleIDs.contains(sourceID) { return }
+        } else if let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                  Self.ignoredSourceBundleIDs.contains(frontID) {
             return
         }
         guard board.availableType(from: Self.ignoredTypes) == nil,
@@ -166,7 +166,11 @@ final class ClipboardHistory {
             entries.removeAll { $0 == text }
             entries.insert(text, at: 0)
             summaryCache[text] = summaryCache[text] ?? Self.summary(for: text)
-            if entries.count > 50 { entries.removeLast(entries.count - 50) }
+            if entries.count > 50 {
+                let removed = entries.suffix(entries.count - 50)
+                for item in removed { summaryCache.removeValue(forKey: item) }
+                entries.removeLast(entries.count - 50)
+            }
             save()
         }
         return true
@@ -201,23 +205,37 @@ final class ClipboardHistory {
         return lines > 1 ? "\(lines) lines · \(charLabel)" : charLabel
     }
 
-    private func persistEntries() {
+    @discardableResult
+    private func persistEntries() -> Bool {
         if let storageURL {
+            let manager = FileManager.default
+            let folder = storageURL.deletingLastPathComponent()
+            let tmp = folder.appendingPathComponent(".\(storageURL.lastPathComponent).\(UUID().uuidString).tmp")
             do {
-                let folder = storageURL.deletingLastPathComponent()
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try manager.createDirectory(at: folder, withIntermediateDirectories: true,
+                                            attributes: [.posixPermissions: 0o700])
                 let data = try JSONEncoder().encode(entries)
-                try data.write(to: storageURL, options: .atomic)
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storageURL.path)
-                var url = storageURL
+                guard manager.createFile(atPath: tmp.path, contents: data,
+                                         attributes: [.posixPermissions: 0o600]) else {
+                    return false
+                }
+                var tmpURL = tmp
                 var values = URLResourceValues()
                 values.isExcludedFromBackup = true
-                try? url.setResourceValues(values)
+                try? tmpURL.setResourceValues(values)
+                if manager.fileExists(atPath: storageURL.path) {
+                    _ = try manager.replaceItemAt(storageURL, withItemAt: tmp)
+                } else {
+                    try manager.moveItem(at: tmp, to: storageURL)
+                }
+                return true
             } catch {
-                // Keep in-memory history usable if disk write fails.
+                try? manager.removeItem(at: tmp)
+                return false
             }
         } else {
             defaults.set(entries, forKey: Self.entriesKey)
+            return true
         }
     }
 

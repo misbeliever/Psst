@@ -23,7 +23,7 @@
 
 ## Install
 
-Requires **macOS 27 or later** on Apple silicon.
+Requires **macOS 26 (Tahoe) or later** on Apple silicon.
 
 **We recommend the Homebrew formula.** It builds Psst on your Mac using the Xcode Command Line Tools.
 
@@ -70,7 +70,7 @@ If the button is missing, try opening Psst again, then return to Privacy & Secur
 
 **Upgrading from 0.1.0 or 0.1.1?** Quit Psst manually before upgrading. If both copies are running, quit both. After upgrading, run `psst` for the formula or open Psst from Applications for the cask.
 
-If you used **Open at login** with the 0.1.0 formula, turn it on again after upgrading. Turn it off before uninstalling either version to remove Psst’s login agent. If you added the Applications link, move it to the Trash too.
+If you used **Open at login** with the 0.1.0 formula, turn it on again after upgrading. Turn it off before uninstalling either version to remove Psst’s login agent. If you added the Applications link, move it to the Trash too. To also remove saved clipboard history, run `brew uninstall --zap psst` or delete `~/Library/Application Support/Psst`.
 
 </details>
 
@@ -83,7 +83,7 @@ Press <kbd>⌘</kbd> <kbd>,</kbd> in Psst to change the shortcut, switch layouts
 <details>
 <summary>Build and test from source</summary>
 
-Psst uses Swift and AppKit with no third-party dependencies. You’ll need macOS 27 or later and the Xcode Command Line Tools.
+Psst uses Swift and AppKit with no third-party dependencies. You’ll need macOS 26 or later and the Xcode Command Line Tools.
 
 ```sh
 git clone https://github.com/misbeliever/Psst.git

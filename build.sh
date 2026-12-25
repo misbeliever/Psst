@@ -37,5 +37,5 @@ if [[ -f "$icon_cache" ]]; then
     cp "$icon_cache" "$app/Contents/Resources/Psst.icns"
 fi
 compiler=(${=PSST_SWIFTC:-xcrun swiftc})
-"${compiler[@]}" -target "$(uname -m)-apple-macosx27.0" -module-cache-path "$cache" -O Sources/*.swift -o "$app/Contents/MacOS/Psst"
+"${compiler[@]}" -target "$(uname -m)-apple-macosx26.0" -module-cache-path "$cache" -O Sources/*.swift -o "$app/Contents/MacOS/Psst"
 codesign --force --options runtime --sign - "$app"

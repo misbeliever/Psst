@@ -17,7 +17,7 @@ done
 sources+=(Tests/SelfCheck.swift)
 
 compiler=(${=PSST_SWIFTC:-xcrun swiftc})
-"${compiler[@]}" -target "$(uname -m)-apple-macosx27.0" -module-cache-path "$cache" -O "${sources[@]}" -o "$PWD/build/PsstChecks"
+"${compiler[@]}" -target "$(uname -m)-apple-macosx26.0" -module-cache-path "$cache" -O "${sources[@]}" -o "$PWD/build/PsstChecks"
 
 if (( $# > 0 )); then
     "$PWD/build/PsstChecks" "$@"

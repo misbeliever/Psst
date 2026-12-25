@@ -7,9 +7,16 @@ final class LauncherPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
-    override func cancelOperation(_ sender: Any?) { orderOut(sender) }
+    override func cancelOperation(_ sender: Any?) {
+        if let onCloseRequest { onCloseRequest() } else { orderOut(sender) }
+    }
     override func performClose(_ sender: Any?) {
         if let onCloseRequest { onCloseRequest() } else { orderOut(sender) }
+    }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(NSWindow.performClose(_:)) { return true }
+        return super.validateMenuItem(menuItem)
     }
 
     override func sendEvent(_ event: NSEvent) {

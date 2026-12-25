@@ -14,14 +14,14 @@ Psst is a native macOS launcher built around four core values: **speed**, **simp
 - **Keep the binary tiny.** Pure AppKit and system frameworks, zero third-party dependencies, single-step compilation.
 
 ## 2. Simple by Subtraction
-- **Do a few things extraordinarily well.** Launch apps, switch to running apps, and optionally recall plain-text clipboard history. Resist turning Psst into a plugin platform, web-wrapper, or kitchen-sink utility.
+- **Do a few things extraordinarily well.** Launch apps, switch to running apps, jump to System Settings panes, and optionally recall plain-text clipboard history. Resist turning Psst into a plugin platform, web-wrapper, or kitchen-sink utility.
 - **Sane defaults over settings sprawl.** Every new preference has a maintenance and cognitive cost. Prefer getting the default right over adding a toggle.
 - **Small, readable modules.** Keep each file focused on one clear responsibility so the whole app can be understood in minutes.
 
 ## 3. Buttery-Smooth Action
 - **Keyboard-first, zero friction.** Opening, filtering, navigating (`↑`/`↓`), jumping directly (`⌘1`–`⌘6`), acting (`↵`), opening Settings (`⌘,`), stepping back (`Esc`), and dismissing should require zero pointer movement and zero hesitation—while subtle pointer hover feedback keeps mouse interaction equally responsive.
 - **Non-blocking motion.** Any animation should feel crisp, physical, and interruptible—never blocking input, delaying focus, or getting in the way of fast typing—and should always respect `Reduce Motion`.
-- **Predictable, forgiving search with clear match feedback.** Match exact names, prefixes, word boundaries, acronyms (`ss`, `am`), and abbreviations (`trml`) cleanly—without noisy false positives on 1–2 character queries. Exact matches come first unless the last two choices for that query were the same app, in which case that app comes first. Subtly highlight matched characters in result rows so acronym and word-boundary hits read instantly.
+- **Predictable, forgiving search with clear match feedback.** Match exact names, prefixes, word boundaries (including acronyms and digits), abbreviations (`trml`), alternate/English app names, and single-transposition typos on 4+ character queries (`safrai`, `temrinal`)—without noisy false positives on 1–2 character queries. Exact matches come first unless the last two choices for that query were the same result; otherwise 14-day half-life frecency and forward prefix transfer (`sl` → `sla`) rank learned picks while protecting prefix matches from a single misclick. Highlight matched characters in result rows and show matched aliases on System Settings panes.
 - **Direct, honest feedback.** Show **Switch** for running apps and **Open** for closed ones; disable actions that don't apply; surface shortcut conflicts clearly rather than failing silently.
 
 ## 4. Native macOS Craft

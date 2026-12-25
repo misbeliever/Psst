@@ -709,11 +709,14 @@ private func checkGlobalShortcuts() {
     let initialMode = GetSymbolicHotKeyMode()
     var attempts: [LauncherShortcut] = []
     var modesDuringUpdate: [OptionBits] = []
+    let shortcutsSuite = "psst.shortcuts.test"
+    let shortcutsDefaults = UserDefaults(suiteName: shortcutsSuite)!
+    defer { shortcutsDefaults.removePersistentDomain(forName: shortcutsSuite) }
     let settings = ShortcutSettings(update: { shortcut in
         modesDuringUpdate.append(GetSymbolicHotKeyMode())
         attempts.append(shortcut)
         return manager.registerMain(shortcut)
-    }, updateAppearance: { _ in }, clipboard: ClipboardHistory(), updateClipboard: { true })
+    }, updateAppearance: { _ in }, clipboard: ClipboardHistory(defaults: shortcutsDefaults), updateClipboard: { true })
     defer { withExtendedLifetime(settings) {} }
     let button = settings.recordButton
     let window = button.window!
@@ -801,7 +804,7 @@ enum PsstChecks {
             precondition(history.entries == ["First", "Second"])
             precondition(history.copy("Second"))
             history.capture()
-            precondition(board.string(forType: .string) == "Second" && history.entries == ["First", "Second"])
+            precondition(board.string(forType: .string) == "Second" && history.entries == ["Second", "First"])
             history.remove("First")
             precondition(ClipboardHistory(defaults: defaults).entries == ["Second"])
             for index in 1...51 { write("Clip \(index)") }
@@ -1000,6 +1003,68 @@ enum PsstChecks {
             precondition(directLauncher.openedDirectlyInClipboard)
             precondition(directLauncher.handlePanelKey(esc))
             precondition(!directLauncher.openedDirectlyInClipboard)
+            directLauncher.prepareForPresentation(clipboardMode: true)
+            directLauncher.setClipboardMode(false)
+            precondition(!directLauncher.openedDirectlyInClipboard, "Leaving clipboard mode must clear direct-open flag")
+
+            // Verify Cmd+W menu item validation on borderless LauncherPanel
+            let closeItem = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+            precondition(directLauncher.panel.validateMenuItem(closeItem), "Cmd+W must be enabled on LauncherPanel")
+
+            // Verify transposition highlighting returns matched indices
+            precondition(LauncherResult.application(safari).matchedIndices(for: "safrai").count == 6)
+
+            // Verify compact & expanded result cells have unambiguous layout
+            for layout in LauncherLayout.allCases {
+                let cell = LauncherResultCell(frame: NSRect(x: 0, y: 0, width: layout.width, height: layout.rowHeight))
+                cell.display(name: "Screen Sharing", matchedIndices: [0, 1], location: "macOS · Utilities",
+                             icon: nil, tooltip: nil, isRunning: false, shortcutNumber: 1, isSelected: false,
+                             appearance: LauncherAppearance(theme: .mocha, layout: layout))
+                cell.layoutSubtreeIfNeeded()
+                precondition(!cell.hasAmbiguousLayout, "\(layout) LauncherResultCell must not have ambiguous layout")
+            }
+
+            // Verify clipboardPreview windows matches visible inside compact rows
+            let midClip = String(repeating: "x", count: 60) + "target" + String(repeating: "y", count: 60)
+            let midPreview = LauncherResult.clipboardPreview(for: midClip, query: "target")
+            precondition(midPreview.hasPrefix("…") && midPreview.contains("target"))
+
+            // Verify ClipboardHistory file storage (0600, backup-excluded, legacy migration, clear)
+            let storageSuite = "psst.storage.test"
+            let storageDefaults = UserDefaults(suiteName: storageSuite)!
+            let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("psst-clip-\(UUID().uuidString)")
+            let storageURL = tempDir.appendingPathComponent("clipboard.json")
+            defer {
+                storageDefaults.removePersistentDomain(forName: storageSuite)
+                try? FileManager.default.removeItem(at: tempDir)
+            }
+            storageDefaults.set(["LegacyClip"], forKey: "clipboardHistoryEntries")
+            let migrated = ClipboardHistory(defaults: storageDefaults, storageURL: storageURL)
+            precondition(migrated.entries == ["LegacyClip"])
+            precondition(storageDefaults.stringArray(forKey: "clipboardHistoryEntries") == nil,
+                         "Legacy entries must be cleared after successful migration")
+            let attrs = try FileManager.default.attributesOfItem(atPath: storageURL.path)
+            precondition((attrs[.posixPermissions] as? Int) == 0o600, "clipboard.json must be 0600")
+            let excludedXattr = getxattr(storageURL.path, "com.apple.metadata:com_apple_backup_excludeItem", nil, 0, 0, 0)
+            let isExcluded = (try storageURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+                || excludedXattr > 0
+            precondition(isExcluded, "clipboard.json must be excluded from backup")
+            migrated.clear()
+            precondition(!FileManager.default.fileExists(atPath: storageURL.path), "clear() must delete clipboard.json")
+
+            // Verify strict weak ordering transitivity on mixed decayed/exact scores
+            let aApp = Application(name: "Alpha Beta", url: URL(fileURLWithPath: "/Alpha Beta.app"))
+            let bApp = Application(name: "AB Prefix", url: URL(fileURLWithPath: "/AB Prefix.app"))
+            let cApp = Application(name: "Alpha Gamma Beta", url: URL(fileURLWithPath: "/Alpha Gamma Beta.app"))
+            var orderHistory = LauncherHistory()
+            orderHistory.record(aApp, for: "ab", at: now)
+            orderHistory.record(bApp, for: "ab", at: now - 14 * 86_400)
+            orderHistory.record(cApp, for: "ab", at: now - 20 * 86_400)
+            orderHistory.record(cApp, for: "ab", at: now - 20 * 86_400)
+            let ordered = LauncherResult.search("ab", applications: [aApp, bApp, cApp], history: orderHistory)
+            precondition(ordered.contains(.application(aApp)) && ordered.contains(.application(bApp)) && ordered.contains(.application(cApp)))
+            let reversed = LauncherResult.search("ab", applications: [cApp, bApp, aApp], history: orderHistory)
+            precondition(ordered == reversed, "Search sort must be strictly ordered regardless of input order")
             precondition(LauncherResult.search("t", applications: tvApps, history: tvHistory).first == .application(tv))
             precondition(LauncherResult.search("tv", applications: [tv], history: tvHistory) == [.application(tv)])
             tvHistory.record(tv, for: "tv")

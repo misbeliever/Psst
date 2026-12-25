@@ -299,6 +299,7 @@ final class ActionPillButton: LauncherButton {
             }
         }
         pressed = false
+        if !inside { hovered = false }
         if inside, let action { sendAction(action, to: target) }
     }
 
@@ -403,6 +404,7 @@ final class FooterActionButton: LauncherButton {
         pressed = true
         let inside = trackPressUntilMouseUp()
         pressed = false
+        if !inside { hovered = false }
         if inside, let action { sendAction(action, to: target) }
     }
 

@@ -124,6 +124,11 @@ extension Launcher {
         table.addSubview(selectionPill, positioned: .below, relativeTo: nil)
 
         scroll.documentView = table
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(resultScrollBoundsChanged),
+            name: NSView.boundsDidChangeNotification, object: scroll.contentView
+        )
         scroll.scrollerStyle = .overlay
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
@@ -215,8 +220,6 @@ extension Launcher {
             footer.bottomAnchor.constraint(equalTo: surface.bottomAnchor)
         ])
 
-        icons.countLimit = 96
-        icons.totalCostLimit = 2 * 1024 * 1024
         applyAppearance()
     }
 
@@ -254,7 +257,7 @@ extension Launcher {
 
     /// Increase Contrast, Reduce Motion, Reduce Transparency or the accent colour changed while Psst is running.
     @objc func displayOptionsChanged() {
-        settingsIconCache = nil
+        iconStore.invalidateAppearanceCache()
         LauncherTheme.forgetPalettes()
         applyAppearance()
         if settingsLoaded { settings.redraw() }

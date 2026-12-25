@@ -1,10 +1,5 @@
 import Foundation
 
-extension UserDefaults {
-    static let psst = (Bundle.main.object(forInfoDictionaryKey: "PsstDefaultsSuite") as? String)
-        .flatMap { UserDefaults(suiteName: $0) } ?? .standard
-}
-
 // Homebrew removes the versioned Cellar path on upgrade, so the login item uses the stable opt path.
 struct HomebrewInstallation {
     let loginItem: LoginItem

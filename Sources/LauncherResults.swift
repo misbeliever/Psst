@@ -1,67 +1,5 @@
 import AppKit
 
-struct LauncherHistory: Codable {
-    private struct Pick: Codable {
-        let query: String
-        let path: String
-        let timestamp: TimeInterval?
-    }
-
-    private var picks: [Pick] = []
-
-    // Only app picks are file paths, and only apps are listed by recency.
-    var hasRecentApplications: Bool { picks.contains { $0.path.hasPrefix("/") } }
-
-    mutating func record(_ app: Application, for query: String, at timestamp: TimeInterval = Date().timeIntervalSince1970) {
-        record(.application(app), for: query, at: timestamp)
-    }
-
-    mutating func record(_ result: LauncherResult, for query: String, at timestamp: TimeInterval = Date().timeIntervalSince1970) {
-        guard let key = result.historyKey else { return }
-        picks.append(Pick(query: Self.queryKey(query), path: key, timestamp: timestamp))
-        if picks.count > 400 { picks.removeFirst(picks.count - 400) }
-    }
-
-    var recencyByPath: [String: Int] {
-        var recency: [String: Int] = [:]
-        for (index, pick) in picks.enumerated() { recency[pick.path] = index }
-        return recency
-    }
-
-    func preferences(for query: String, now: TimeInterval = Date().timeIntervalSince1970)
-        -> (scores: [String: Double], exactCounts: [String: Int], preferredPath: String?) {
-        guard !picks.isEmpty else { return ([:], [:], nil) }
-        let key = Self.queryKey(query)
-        var scores: [String: Double] = [:]
-        var exactCounts: [String: Int] = [:]
-        var lastPath: String?
-        var preferredPath: String?
-        for pick in picks {
-            let weight: Double
-            if pick.query == key {
-                weight = 1.0
-                exactCounts[pick.path, default: 0] += 1
-                // Only the two most recent choices for this query can override an exact match.
-                preferredPath = lastPath == pick.path ? pick.path : nil
-                lastPath = pick.path
-            } else if !key.isEmpty, !pick.query.isEmpty, key.hasPrefix(pick.query) {
-                weight = 0.35
-            } else {
-                continue
-            }
-            let ageDays = max(0, (now - (pick.timestamp ?? now)) / 86_400)
-            let decay = pow(0.5, ageDays / 14.0)
-            scores[pick.path, default: 0] += weight * decay
-        }
-        return (scores, exactCounts, preferredPath)
-    }
-
-    private static func queryKey(_ query: String) -> String {
-        query.trimmingCharacters(in: .whitespacesAndNewlines)
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-    }
-}
-
 enum LauncherResult: Equatable {
     case application(Application)
     case systemSetting(SystemSettingPane)
@@ -75,7 +13,7 @@ enum LauncherResult: Equatable {
         case let .systemSetting(pane): pane.name
         case .settings: "Psst Settings"
         case .clipboardHistory: "Clipboard History"
-        case let .clipboardEntry(text): String(text.prefix(240)).components(separatedBy: .newlines).joined(separator: " ")
+        case let .clipboardEntry(text): Self.clipboardPreview(for: text)
         }
     }
 
@@ -110,16 +48,22 @@ enum LauncherResult: Equatable {
         }
         guard let compiled = CompiledQuery(query) else { return [] }
         let preferences = history.preferences(for: query)
-        var matches: [(result: Self, rank: Int, score: Double, exactPicks: Int)] = []
+        var matches: [(result: Self, rank: Int, tier: Int, negScore: Int)] = []
         matches.reserveCapacity(16)
 
         func add(_ result: Self, rank: Int) {
-            guard !preferences.scores.isEmpty, let key = result.historyKey else {
-                matches.append((result, rank, 0, 0))
-                return
+            let score: Double
+            let effectiveRank: Int
+            if !preferences.scores.isEmpty, let key = result.historyKey {
+                effectiveRank = preferences.preferredPath == key ? -1 : rank
+                score = preferences.scores[key] ?? 0
+            } else {
+                effectiveRank = rank
+                score = 0
             }
-            let effectiveRank = preferences.preferredPath == key ? -1 : rank
-            matches.append((result, effectiveRank, preferences.scores[key] ?? 0, preferences.exactCounts[key] ?? 0))
+            let tier = effectiveRank <= 0 ? 0 : ((effectiveRank == 1 || score >= 1.5) ? 1 : 2)
+            let negScore = -Int((score * 1_000).rounded())
+            matches.append((result, effectiveRank, tier, negScore))
         }
 
         for app in applications {
@@ -140,12 +84,9 @@ enum LauncherResult: Equatable {
         }
 
         matches.sort {
-            if $0.rank <= 0 || $1.rank <= 0 { return $0.rank < $1.rank }
-            let strong0 = $0.exactPicks >= 2 || $0.score >= 1.5
-            let strong1 = $1.exactPicks >= 2 || $1.score >= 1.5
-            if $0.rank == 1, $1.rank >= 2, !strong1 { return true }
-            if $1.rank == 1, $0.rank >= 2, !strong0 { return false }
-            if abs($0.score - $1.score) > 0.001 { return $0.score > $1.score }
+            if $0.tier != $1.tier { return $0.tier < $1.tier }
+            if $0.tier == 0 { return $0.rank < $1.rank }
+            if $0.negScore != $1.negScore { return $0.negScore < $1.negScore }
             return $0.rank < $1.rank
         }
         return matches.map(\.result)
@@ -189,8 +130,8 @@ enum LauncherResult: Equatable {
         if !trimmedQuery.isEmpty,
            let range = collapsed.range(of: trimmedQuery, options: [.caseInsensitive, .diacriticInsensitive]) {
             let startOffset = collapsed.distance(from: collapsed.startIndex, to: range.lowerBound)
-            if startOffset > 180 {
-                let windowOffset = max(0, startOffset - 40)
+            if startOffset > 28 {
+                let windowOffset = max(0, startOffset - 10)
                 let sliceStart = collapsed.index(collapsed.startIndex, offsetBy: windowOffset)
                 let sliceEnd = collapsed.index(sliceStart, offsetBy: 239, limitedBy: collapsed.endIndex) ?? collapsed.endIndex
                 return "…" + String(collapsed[sliceStart..<sliceEnd])
@@ -458,13 +399,14 @@ enum LauncherResult: Equatable {
         }
         guard !compactQuery.isEmpty else { return nil }
         if Self.matchesWordBoundaries(compactQuery, in: tokens) { return 3 }
-        if compactQuery.count >= 3, Self.matchesSubsequence(compactQuery, in: tokens) { return 5 }
+        guard compactQuery.count >= 3 else { return nil }
+        if Self.matchesSubsequence(compactQuery, in: tokens) { return 5 }
         if Self.matchesTranspositionUnicode(queryChars, in: tokens) { return 6 }
         return nil
     }
 
-    private static func matchesTranspositionUnicode(_ query: [Character], in tokens: [Token]) -> Bool {
-        guard query.count >= 4, query.count <= tokens.count else { return false }
+    private static func transpositionStart(_ query: [Character], in tokens: [Token]) -> Int? {
+        guard query.count >= 4, query.count <= tokens.count else { return nil }
         let limit = tokens.count - query.count
         for start in 0...limit where start == 0 || tokens[start].isWordStart {
             var swaps = 0
@@ -486,9 +428,13 @@ enum LauncherResult: Equatable {
                 valid = false
                 break
             }
-            if valid && swaps == 1 { return true }
+            if valid && swaps == 1 { return start }
         }
-        return false
+        return nil
+    }
+
+    private static func matchesTranspositionUnicode(_ query: [Character], in tokens: [Token]) -> Bool {
+        transpositionStart(query, in: tokens) != nil
     }
 
     struct Token {
@@ -530,6 +476,9 @@ enum LauncherResult: Equatable {
         }
         if compactQuery.count >= 3, let subseq = Self.subsequenceIndices(compactQuery, in: tokens) {
             return subseq.map { tokens[$0].sourceIndex }
+        }
+        if let start = Self.transpositionStart(queryChars, in: tokens) {
+            return (start..<(start + queryChars.count)).map { tokens[$0].sourceIndex }
         }
         return []
     }

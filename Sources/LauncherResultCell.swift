@@ -31,7 +31,8 @@ final class LauncherResultCell: NSTableCellView {
         titleRow.trailingAnchor.constraint(lessThanOrEqualTo: location.leadingAnchor, constant: -10),
         location.firstBaselineAnchor.constraint(equalTo: name.firstBaselineAnchor),
         location.trailingAnchor.constraint(equalTo: trailingContainer.leadingAnchor, constant: -10),
-        location.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.38)
+        location.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.38),
+        trailingContainer.widthAnchor.constraint(equalToConstant: 24)
     ]
     private lazy var iconWidth = appIcon.widthAnchor.constraint(equalToConstant: 30)
     private lazy var iconHeight = appIcon.heightAnchor.constraint(equalToConstant: 30)
@@ -89,6 +90,8 @@ final class LauncherResultCell: NSTableCellView {
             trailingContainer.bottomAnchor.constraint(greaterThanOrEqualTo: returnHint.bottomAnchor)
         ])
 
+        let hugTrailing = trailingContainer.widthAnchor.constraint(equalToConstant: 0)
+        hugTrailing.priority = .defaultLow
         for view in [appIcon, titleRow, location, trailingContainer] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
@@ -100,7 +103,8 @@ final class LauncherResultCell: NSTableCellView {
             iconHeight,
             titleRow.leadingAnchor.constraint(equalTo: appIcon.trailingAnchor, constant: 12),
             trailingContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            trailingContainer.centerYAnchor.constraint(equalTo: centerYAnchor)
+            trailingContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
+            hugTrailing
         ])
         NSLayoutConstraint.activate(expandedConstraints)
     }
