@@ -27,7 +27,7 @@ jobs:
     permissions:
       contents: write
     outputs:
-      sha256: ${{ steps.package.outputs.sha256 }}
+      sha256: ${{ steps.publish.outputs.sha256 }}
       commit_sha: ${{ steps.meta.outputs.commit_sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -63,11 +63,20 @@ jobs:
           shasum -a 256 Psst-arm64.zip > Psst-arm64.zip.sha256
           echo "sha256=$(cut -d ' ' -f 1 Psst-arm64.zip.sha256)" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub release
+        id: publish
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          NEW_SHA256: ${{ steps.package.outputs.sha256 }}
         run: |
-          gh release create "$RELEASE_TAG" --verify-tag --title "Psst $RELEASE_TAG" \
-            --notes-file notes.md Psst-arm64.zip Psst-arm64.zip.sha256
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release download "$RELEASE_TAG" --pattern "Psst-arm64.zip.sha256" --clobber
+            echo "sha256=$(cut -d ' ' -f 1 Psst-arm64.zip.sha256)" >> "$GITHUB_OUTPUT"
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --title "Psst $RELEASE_TAG" \
+              --notes-file notes.md Psst-arm64.zip Psst-arm64.zip.sha256
+            echo "sha256=$NEW_SHA256" >> "$GITHUB_OUTPUT"
+          fi
 
   homebrew:
     needs: release
@@ -77,10 +86,11 @@ jobs:
     steps:
       - name: Verify public download and fetch tagged source
         env:
+          GH_TOKEN: ${{ github.token }}
           SHA256: ${{ needs.release.outputs.sha256 }}
           COMMIT_SHA: ${{ needs.release.outputs.commit_sha }}
         run: |
-          tag_sha=$(curl -fsSL --retry 3 "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" | jq -r '.sha')
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq '.sha')
           if [[ "$tag_sha" != "$COMMIT_SHA" ]]; then
             echo "::error::Tag $RELEASE_TAG moved from tested commit $COMMIT_SHA to $tag_sha"
             exit 1
