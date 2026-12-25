@@ -3,6 +3,7 @@ import AppKit
 final class ClipboardHistory {
     private static let entriesKey = "clipboardHistoryEntries"
     private static let enabledKey = "clipboardHistoryEnabled"
+    private static let clearsOnLockKey = "clipboardClearsOnLock"
     private static let sourceType = NSPasteboard.PasteboardType(rawValue: "org.nspasteboard.source")
     private static let ignoredTypes: [NSPasteboard.PasteboardType] = [
         "org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
@@ -24,13 +25,22 @@ final class ClipboardHistory {
     private var timer: Timer?
     private var sleepPaused = false
     private var workspaceObservers: [NSObjectProtocol] = []
+    private let lockNotification: Notification.Name
+    private var watchingLock = false
     private var summaryCache: [String: String] = [:]
     private(set) var entries: [String]
     var didChange: (() -> Void)?
     var isEnabled: Bool { defaults.bool(forKey: Self.enabledKey) }
+    /// Delete every clip when the Mac locks, switches user, logs out, restarts or shuts down.
+    var clearsOnLock: Bool {
+        get { defaults.bool(forKey: Self.clearsOnLockKey) }
+        set { defaults.set(newValue, forKey: Self.clearsOnLockKey) }
+    }
 
     init(defaults: UserDefaults = .psst, storageURL: URL? = nil,
-         pasteboard: @escaping () -> NSPasteboard = { .general }) {
+         pasteboard: @escaping () -> NSPasteboard = { .general },
+         lockNotification: Notification.Name = .init("com.apple.screenIsLocked")) {
+        self.lockNotification = lockNotification
         self.defaults = defaults
         self.pasteboard = pasteboard
         if let storageURL {
@@ -71,6 +81,8 @@ final class ClipboardHistory {
     }
 
     func start() {
+        // Clips stay on disk while saving is off, so locking must clear them then too.
+        watchLock()
         guard isEnabled else { return }
         installWorkspaceObservers()
         startTimerIfNeeded()
@@ -81,6 +93,27 @@ final class ClipboardHistory {
         timer = nil
         removeWorkspaceObservers()
         sleepPaused = false
+        if watchingLock {
+            DistributedNotificationCenter.default().removeObserver(self)
+            NSWorkspace.shared.notificationCenter.removeObserver(self)
+            watchingLock = false
+        }
+    }
+
+    private func watchLock() {
+        guard !watchingLock else { return }
+        watchingLock = true
+        // Psst is almost never the active app, and macOS holds these back for inactive apps by default.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(sessionLocked), name: lockNotification, object: nil,
+            suspensionBehavior: .deliverImmediately)
+        for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willPowerOffNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sessionLocked), name: name, object: nil)
+        }
+    }
+
+    @objc private func sessionLocked() {
+        if clearsOnLock { clear() }
     }
 
     private func startTimerIfNeeded() {

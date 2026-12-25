@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.8
+
+- Press **→** in Clipboard History to expand the selected clip and read all of it, and **←** to go back. **↑**/**↓** move between clips while expanded, and **Page Up**/**Page Down** (**fn ↑**/**fn ↓**) scroll long ones.
+- New **Clear on lock** option in Settings deletes your clipboard history when your Mac locks, switches user, logs out, restarts or shuts down. It’s off by default.
+- The **Window mode** selection in Settings now slides smoothly between **Expanded** and **Compact**, with a softer, raised look. It respects Reduce Motion.
+
 ## v0.1.7
 
 - Multi-word queries now match alternate app names and System Settings aliases (such as `sys pref` for **System Settings**), and matched alternate names appear in app row subtitles.

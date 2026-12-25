@@ -94,6 +94,22 @@ extension Launcher {
             if !event.isARepeat { setClipboardPreviewOpen(!clipboardPreviewOpen) }
             return true
         }
+        if modifiers.isEmpty, clipboardPreviewOpen,
+           event.keyCode == UInt16(kVK_PageDown) || event.keyCode == UInt16(kVK_PageUp) {
+            clipboardPreview.scrollPage(down: event.keyCode == UInt16(kVK_PageDown))
+            return true
+        }
+        if modifiers.isEmpty, event.keyCode == UInt16(kVK_RightArrow) || event.keyCode == UInt16(kVK_LeftArrow) {
+            let opens = event.keyCode == UInt16(kVK_RightArrow)
+            if clipboardPreviewOpen {
+                if !opens, !event.isARepeat { setClipboardPreviewOpen(false) }
+                return true
+            }
+            // Inside the search text the arrows still move the cursor. At its end, → has nothing left to do there.
+            guard opens, caretIsAtSearchEnd, results.indices.contains(table.selectedRow) else { return false }
+            if !event.isARepeat { setClipboardPreviewOpen(true) }
+            return true
+        }
         if event.keyCode == kVK_Escape, modifiers.isEmpty {
             if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
             if clipboardPreviewOpen {
@@ -120,6 +136,12 @@ extension Launcher {
             }
         }
         return true
+    }
+
+    private var caretIsAtSearchEnd: Bool {
+        guard let editor = search.currentEditor() as? NSTextView else { return search.stringValue.isEmpty }
+        return !editor.hasMarkedText()
+            && editor.selectedRange() == NSRange(location: (editor.string as NSString).length, length: 0)
     }
 
     func controlTextDidBeginEditing(_ obj: Notification) { applyFieldEditorCaretColor() }
@@ -213,6 +235,7 @@ extension Launcher {
         }
 
         guard statusMessage.isHidden else { return }
+        expandGroup.isHidden = true
 
         if let hint = firstLaunchHintText, activeModifierFlags.isEmpty, !showingClipboard {
             firstLaunchKey.text = hint
@@ -228,9 +251,9 @@ extension Launcher {
         if clipboardPreviewOpen {
             navGroup.isHidden = false
             closeGroup.isHidden = false
-            navigateKey.text = "⌘Y"
-            navigateLabel.stringValue = "Close"
-            closeKey.text = "Esc"
+            navigateKey.text = "↑↓"
+            navigateLabel.stringValue = "Navigate"
+            closeKey.text = "←"
             closeLabel.stringValue = "Back"
             return
         }
@@ -264,6 +287,7 @@ extension Launcher {
         navGroup.isHidden = false
         closeGroup.isHidden = false
         if showingClipboard {
+            expandGroup.isHidden = selected == nil
             navigateKey.text = "⌘⌫"
             navigateLabel.stringValue = "Delete"
             closeKey.text = "Esc"

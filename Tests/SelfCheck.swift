@@ -196,6 +196,39 @@ private func checkSettingsActivation() {
     layout.keyDown(with: rightArrow)
     layout.keyDown(with: rightArrow)
     precondition(layout.selectedSegment == 1 && probe.count == 3)
+
+    // The pill slides between segments, can turn around halfway, and never overshoots.
+    func settle() -> [CGFloat] {
+        var path = [layout.slidePosition]
+        while layout.slidePosition != CGFloat(layout.selectedSegment), path.count < 200 {
+            layout.advanceSlide(by: 1.0 / 120)
+            path.append(layout.slidePosition)
+        }
+        return path
+    }
+    withDisplayOptions {
+        let leftArrow = key(String(UnicodeScalar(NSLeftArrowFunctionKey)!), code: kVK_LeftArrow)
+        _ = settle()
+        layout.keyDown(with: leftArrow)
+        precondition(layout.selectedSegment == 0 && layout.slidePosition == 1, "The pill must start from the old segment")
+        let path = settle()
+        precondition(path.count > 12 && path.count < 72, "The slide must take about a third of a second, took \(path.count) frames")
+        precondition(zip(path, path.dropFirst()).allSatisfy { $0 >= $1 } && path.last == 0, "The slide must not overshoot")
+        layout.keyDown(with: rightArrow)
+        for _ in 0..<6 { layout.advanceSlide(by: 1.0 / 120) }
+        let halfway = layout.slidePosition
+        precondition(halfway > 0 && halfway < 1)
+        layout.keyDown(with: leftArrow)
+        precondition(layout.slidePosition == halfway, "A new choice must carry on from where the pill is")
+        precondition(settle().last == 0)
+        layout.selectedSegment = 1
+        precondition(layout.slidePosition == 1, "Opening Settings must not animate")
+    }
+    withDisplayOptions(reduceMotion: true) {
+        layout.selectedSegment = 0
+        layout.keyDown(with: rightArrow)
+        precondition(layout.slidePosition == 1, "Reduce Motion must stop the slide")
+    }
 }
 
 private func checkApplicationRefreshSelection() {
@@ -741,6 +774,43 @@ private func checkPillarsFeatures() {
     launcher.search.stringValue = "abc"
     precondition(!launcher.handlePanelKey(space) && !launcher.clipboardPreviewOpen, "Space with active query must type into search")
 
+    // → at the end of the search expands the selected clip, ← goes back. Inside the text they move the cursor.
+    func arrow(_ code: Int, _ character: Int) -> NSEvent {
+        let text = String(UnicodeScalar(character)!)
+        return NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad], timestamp: 0,
+                                windowNumber: launcher.panel.windowNumber, context: nil, characters: text,
+                                charactersIgnoringModifiers: text, isARepeat: false, keyCode: UInt16(code))!
+    }
+    let right = arrow(kVK_RightArrow, NSRightArrowFunctionKey), left = arrow(kVK_LeftArrow, NSLeftArrowFunctionKey)
+    launcher.panel.makeFirstResponder(launcher.search)
+    let searchEditor = launcher.search.currentEditor()!
+    searchEditor.selectedRange = NSRange(location: 1, length: 0)
+    precondition(!launcher.handlePanelKey(right) && !launcher.clipboardPreviewOpen, "→ inside the search text must move the cursor")
+    searchEditor.selectedRange = NSRange(location: 0, length: 3)
+    precondition(!launcher.handlePanelKey(right) && !launcher.clipboardPreviewOpen, "→ with selected text must move the cursor")
+    searchEditor.selectedRange = NSRange(location: 3, length: 0)
+    precondition(!launcher.expandGroup.isHidden, "The footer must show how to expand a clip")
+    precondition(launcher.handlePanelKey(right) && launcher.clipboardPreviewOpen, "→ must expand the selected clip")
+    precondition(launcher.closeKey.text == "←" && launcher.expandGroup.isHidden)
+    precondition(launcher.handlePanelKey(right) && launcher.clipboardPreviewOpen)
+    // Page Down reaches the last line of a clip that is too long even when expanded.
+    let longClip = (1...80).map { "Line \($0)" }.joined(separator: "\n")
+    launcher.clipboardPreview.display(text: longClip, summary: "", theme: .mocha, layout: .expanded)
+    launcher.panel.contentView!.layoutSubtreeIfNeeded()
+    let previewText = launcher.clipboardPreview.textView
+    let pageDown = arrow(kVK_PageDown, NSPageDownFunctionKey), pageUp = arrow(kVK_PageUp, NSPageUpFunctionKey)
+    precondition(launcher.handlePanelKey(pageDown) && previewText.visibleRect.minY > 0, "Page Down must scroll the expanded clip")
+    for _ in 0..<20 { _ = launcher.handlePanelKey(pageDown) }
+    precondition(previewText.visibleRect.maxY >= previewText.frame.height - 1 && previewText.frame.height > 1000,
+                 "Page Down must reach the end of the clip")
+    for _ in 0..<20 { _ = launcher.handlePanelKey(pageUp) }
+    precondition(previewText.visibleRect.minY <= 0, "Page Up must return to the start of the clip")
+    precondition(launcher.handlePanelKey(left) && !launcher.clipboardPreviewOpen && launcher.showingClipboard, "← must go back to the list")
+    precondition(!launcher.handlePanelKey(left), "← in the list must move the cursor")
+    launcher.showingClipboard = false
+    precondition(!launcher.handlePanelKey(right) && !launcher.clipboardPreviewOpen, "Arrows must do nothing special in app search")
+    launcher.showingClipboard = true
+
     // 4. First-launch flag & clearTopLeft round-trip
     let suite = "psst.pillars.test.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
@@ -999,7 +1069,50 @@ enum PsstChecks {
             history.setEnabled(false)
             write("After opt-out")
             precondition(history.entries.isEmpty)
-            print("Clipboard opt-in, capture, privacy markers, copy, persistence, and removal checks passed")
+
+            // Clear on lock, through the real notification centres but with a private name, so no other app reacts.
+            let lock = Notification.Name("psst.test.lock.\(UUID().uuidString)")
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("psst-\(UUID().uuidString)/clipboard.json")
+            defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+            let locking = ClipboardHistory(defaults: defaults, storageURL: file, pasteboard: { board }, lockNotification: lock)
+            func add(_ text: String) {
+                board.clearContents()
+                board.setString(text, forType: .string)
+                locking.capture()
+                locking.flushPersistence()
+                precondition(locking.entries.contains(text) && FileManager.default.fileExists(atPath: file.path))
+            }
+            func postLock() {
+                DistributedNotificationCenter.default().postNotificationName(lock, object: nil, deliverImmediately: true)
+            }
+            func wait(_ seconds: Double, until done: () -> Bool = { false }) {
+                let end = Date().addingTimeInterval(seconds)
+                while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            }
+            precondition(!locking.clearsOnLock, "Clear on lock must be off until the user turns it on")
+            locking.setEnabled(true)
+            defer { locking.stop() }
+            add("Kept")
+            postLock()
+            wait(0.5)
+            precondition(locking.entries == ["Kept"], "Locking must keep clips while the option is off")
+            locking.clearsOnLock = true
+            postLock()
+            wait(5) { locking.entries.isEmpty }
+            precondition(locking.entries.isEmpty && !FileManager.default.fileExists(atPath: file.path), "Locking must delete every clip")
+            locking.capture()
+            precondition(locking.entries.isEmpty, "The clip that is still on the clipboard must not come back")
+            for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willPowerOffNotification] {
+                add("Before \(name.rawValue)")
+                NSWorkspace.shared.notificationCenter.post(name: name, object: nil)
+                precondition(locking.entries.isEmpty, "\(name.rawValue) must delete every clip")
+            }
+            add("Saved earlier")
+            locking.setEnabled(false)
+            postLock()
+            wait(5) { locking.entries.isEmpty }
+            precondition(locking.entries.isEmpty, "Clips saved before turning history off must be deleted too")
+            print("Clipboard opt-in, capture, privacy markers, copy, persistence, removal, and clear on lock checks passed")
         } else if CommandLine.arguments.contains("--benchmark-search") {
             let installed = Application.installed()
             var apps = installed

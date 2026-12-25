@@ -157,7 +157,7 @@ extension Launcher {
         ])
 
         // Sculpted footer bar with tactile keycaps
-        for label in [navigateLabel, closeLabel, firstLaunchPrefix, firstLaunchSuffix, statusMessage] {
+        for label in [navigateLabel, closeLabel, expandLabel, firstLaunchPrefix, firstLaunchSuffix, statusMessage] {
             label.font = .systemFont(ofSize: 11, weight: .medium)
             label.lineBreakMode = .byTruncatingTail
         }
@@ -184,10 +184,18 @@ extension Launcher {
         closeGroup.addArrangedSubview(closeKey)
         closeGroup.addArrangedSubview(closeLabel)
 
+        expandGroup.orientation = .horizontal
+        expandGroup.alignment = .centerY
+        expandGroup.spacing = 6
+        expandGroup.addArrangedSubview(expandKey)
+        expandGroup.addArrangedSubview(expandLabel)
+        expandGroup.isHidden = true
+
         hintStack.orientation = .horizontal
         hintStack.alignment = .centerY
         hintStack.spacing = 14
         hintStack.addArrangedSubview(firstLaunchHintGroup)
+        hintStack.addArrangedSubview(expandGroup)
         hintStack.addArrangedSubview(navGroup)
         hintStack.addArrangedSubview(closeGroup)
         hintStack.addArrangedSubview(statusMessage)
@@ -376,10 +384,10 @@ extension Launcher {
 
         emptyMessage.textColor = palette.subtext
         statusMessage.textColor = palette.subtext
-        for label in [navigateLabel, closeLabel, firstLaunchPrefix, firstLaunchSuffix] {
+        for label in [navigateLabel, closeLabel, expandLabel, firstLaunchPrefix, firstLaunchSuffix] {
             label.textColor = palette.subtext
         }
-        for keycap in [navigateKey, closeKey, firstLaunchKey] {
+        for keycap in [navigateKey, closeKey, expandKey, firstLaunchKey] {
             keycap.theme = theme
         }
         openTrigger.theme = theme

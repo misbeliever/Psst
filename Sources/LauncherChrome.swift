@@ -619,6 +619,16 @@ final class ClipboardPreviewView: NSView {
         applySurfaceStyle()
     }
 
+    /// Moves almost one screenful, so a line or two stays in view.
+    func scrollPage(down: Bool) {
+        if let layout = textView.textLayoutManager { layout.ensureLayout(for: layout.documentRange) }
+        textView.sizeToFit()
+        let clip = scrollView.contentView
+        let page = max(20, clip.bounds.height - 36), end = max(0, textView.frame.height - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: 0, y: min(end, max(0, clip.bounds.minY + (down ? page : -page)))))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
     private func applySurfaceStyle() {
         guard let layer else { return }
         let palette = theme.palette

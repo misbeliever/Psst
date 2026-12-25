@@ -251,6 +251,10 @@ final class ThemeSwitch: SettingsButton {
 final class ThemeSegmentedControl: NSSegmentedControl {
     private var hoveredIndex: Int? { didSet { if oldValue != hoveredIndex { needsDisplay = true } } }
     private var pressedIndex: Int? { didSet { if oldValue != pressedIndex { needsDisplay = true } } }
+    private var slide: (position: CGFloat, velocity: CGFloat)?
+    private var slideLink: CADisplayLink?
+    /// Where the pill is, in segments. Follows the selection directly unless it is sliding.
+    var slidePosition: CGFloat { slide?.position ?? CGFloat(selectedSegment) }
     var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
     var isWindowActive = true { didSet { if oldValue != isWindowActive { needsDisplay = true } } }
     override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(segmentCount) * 84, height: 26) }
@@ -327,8 +331,39 @@ final class ThemeSegmentedControl: NSSegmentedControl {
 
     private func selectSegment(_ index: Int) {
         guard isEnabled, (0..<segmentCount).contains(index), index != selectedSegment else { return }
+        let slides = window != nil && !DisplayOptions.reduceMotion()
+        // A new choice in the middle of a slide carries on from where the pill is, at its current speed.
+        if slides { slide = slide ?? (CGFloat(selectedSegment), 0) }
         selectedSegment = index
         if let action { sendAction(action, to: target) }
+        // Started last, so the work above can't eat the first frames.
+        if slides, slideLink == nil {
+            slideLink = displayLink(target: self, selector: #selector(slideFrame(_:)))
+            slideLink?.add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func slideFrame(_ link: CADisplayLink) {
+        advanceSlide(by: min(link.targetTimestamp - link.timestamp, 1.0 / 30))
+    }
+
+    /// One step of a critically damped spring: quick start, soft landing, no overshoot.
+    func advanceSlide(by time: CGFloat) {
+        guard let current = slide else { return }
+        let speed: CGFloat = 20, goal = CGFloat(selectedSegment)
+        let distance = current.position - goal
+        let push = current.velocity + speed * distance
+        let decay = exp(-speed * time)
+        let next = (position: goal + (distance + push * time) * decay,
+                    velocity: (current.velocity - speed * push * time) * decay)
+        if DisplayOptions.reduceMotion() || (abs(next.position - goal) < 0.002 && abs(next.velocity) < 0.05) {
+            slide = nil
+            slideLink?.invalidate()
+            slideLink = nil
+        } else {
+            slide = next
+        }
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -352,48 +387,79 @@ final class ThemeSegmentedControl: NSSegmentedControl {
         outerPath.stroke()
 
         let segWidth = bounds.width / CGFloat(segmentCount)
-        let accent = theme.accentColor(windowActive: isWindowActive, appearance: effectiveAppearance)
+        func pillPath(at position: CGFloat) -> NSBezierPath {
+            let rect = NSRect(x: position * segWidth, y: 0, width: segWidth, height: bounds.height).insetBy(dx: 2.5, dy: 2.5)
+            return NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        }
+        let pill = pillPath(at: slidePosition)
+        let outsidePill = NSBezierPath(rect: bounds)
+        outsidePill.append(pill)
+        outsidePill.windingRule = .evenOdd
+
+        // Everything that isn't selected is drawn around the pill, so a label changes exactly where the pill's edge passes.
+        NSGraphicsContext.saveGraphicsState()
+        outsidePill.addClip()
         for index in 0..<segmentCount {
-            let title = label(forSegment: index) ?? ""
-            let segRect = NSRect(x: CGFloat(index) * segWidth, y: 0, width: segWidth, height: bounds.height)
-            let isSelected = index == selectedSegment
             var fills = [bg]
-            if isSelected {
-                let pillRect = segRect.insetBy(dx: 2.5, dy: 2.5)
-                let pill = NSBezierPath(roundedRect: pillRect, xRadius: 5, yRadius: 5)
-                let fillAlpha: CGFloat = isLight
-                    ? (isWindowActive ? 0.22 : 0.14)
-                    : contrast ? 0.10 : (isWindowActive ? 0.28 : 0.18)
-                fills.append(accent.withAlphaComponent(fillAlpha))
-                fills[1].setFill()
-                pill.fill()
-                accent.withAlphaComponent(contrast ? 0.85 : (isWindowActive ? 0.52 : 0.30)).setStroke()
-                pill.lineWidth = contrast ? 1.25 : 1
-                pill.stroke()
-            } else if hoveredIndex == index || pressedIndex == index {
-                let pillRect = segRect.insetBy(dx: 2.5, dy: 2.5)
-                let pill = NSBezierPath(roundedRect: pillRect, xRadius: 5, yRadius: 5)
+            if index != selectedSegment, hoveredIndex == index || pressedIndex == index {
                 let hoverFill: NSColor = isLight
                     ? palette.surface1.withAlphaComponent(pressedIndex == index ? 0.5 : 0.3)
                     : NSColor.white.withAlphaComponent(pressedIndex == index ? 0.10 : 0.05)
                 fills.append(hoverFill)
                 hoverFill.setFill()
-                pill.fill()
+                pillPath(at: CGFloat(index)).fill()
             }
-
-            let textColor: NSColor
-            if isSelected {
-                textColor = theme.selectedPalette.text.withAlphaComponent(isWindowActive ? 1.0 : 0.82)
-            } else {
-                textColor = palette.subtext.withAlphaComponent(isWindowActive ? 1.0 : 0.72)
-            }
-            let font = NSFont.systemFont(ofSize: 12, weight: isSelected ? .semibold : .medium)
-            let readable = theme.readableOnCard(textColor, fills: fills, isLight: isLight)
-            let attributed = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: readable])
-            let textSize = attributed.size()
-            let textOrigin = NSPoint(x: segRect.midX - textSize.width / 2, y: segRect.midY - textSize.height / 2)
-            attributed.draw(at: textOrigin)
+            drawLabel(index, color: palette.subtext.withAlphaComponent(isWindowActive ? 1.0 : 0.72),
+                      weight: .medium, fills: fills, isLight: isLight)
         }
+        if selectedSegment >= 0, isWindowActive, !contrast {
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(isLight ? 0.16 : 0.34)
+            shadow.shadowBlurRadius = 3
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            shadow.set()
+            NSColor.black.setFill()
+            pill.fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        guard selectedSegment >= 0 else { return }
+
+        let accent = theme.accentColor(windowActive: isWindowActive, appearance: effectiveAppearance)
+        let fillAlpha: CGFloat = isLight
+            ? (isWindowActive ? 0.22 : 0.14)
+            : contrast ? 0.10 : (isWindowActive ? 0.28 : 0.18)
+        let pillFill = accent.withAlphaComponent(fillAlpha)
+        var fills = [bg, pillFill]
+        NSGraphicsContext.saveGraphicsState()
+        pill.addClip()
+        pillFill.setFill()
+        pill.fill()
+        if isWindowActive, !contrast {
+            // A soft shine on the top half, like the selected row in the launcher.
+            let shine = NSColor.white.withAlphaComponent(isLight ? 0.34 : 0.10)
+            NSGradient(starting: shine, ending: .white.withAlphaComponent(0))?
+                .draw(in: NSRect(x: pill.bounds.minX, y: isFlipped ? pill.bounds.minY : pill.bounds.midY,
+                                 width: pill.bounds.width, height: pill.bounds.height / 2), angle: isFlipped ? 90 : -90)
+            if !isLight { fills.append(NSColor.white.withAlphaComponent(0.05)) }
+        }
+        for index in 0..<segmentCount {
+            drawLabel(index, color: theme.selectedPalette.text.withAlphaComponent(isWindowActive ? 1.0 : 0.82),
+                      weight: .semibold, fills: fills, isLight: isLight)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        accent.withAlphaComponent(contrast ? 0.85 : (isWindowActive ? 0.52 : 0.30)).setStroke()
+        pill.lineWidth = contrast ? 1.25 : 1
+        pill.stroke()
+    }
+
+    private func drawLabel(_ index: Int, color: NSColor, weight: NSFont.Weight, fills: [NSColor], isLight: Bool) {
+        let segWidth = bounds.width / CGFloat(segmentCount)
+        let attributed = NSAttributedString(string: label(forSegment: index) ?? "", attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: weight),
+            .foregroundColor: theme.readableOnCard(color, fills: fills, isLight: isLight)
+        ])
+        let size = attributed.size()
+        attributed.draw(at: NSPoint(x: (CGFloat(index) + 0.5) * segWidth - size.width / 2, y: bounds.midY - size.height / 2))
     }
 }
 

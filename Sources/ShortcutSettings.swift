@@ -50,6 +50,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let clipboardSwitch = ThemeSwitch()
     private let clipboardInfo = NSTextField(wrappingLabelWithString: "")
     private let clearClipboardButton = ThemePushButton(title: "Clear", isCompact: true)
+    let clearOnLockSwitch = ThemeSwitch()
+    private let clearOnLockInfo = NSTextField(wrappingLabelWithString: "Deletes all clips when your Mac locks or you log out.")
 
     private let update: (LauncherShortcut) -> Bool
     private let updateAppearance: (LauncherAppearance) -> Void
@@ -269,7 +271,18 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         clipboardControls.spacing = 10
 
         let clipboardRow = makeCardRow(left: clipboardTextStack, right: clipboardControls)
-        populateCard(clipboardCard, rows: [clipboardRow])
+
+        let clearOnLockLabel = makePrimaryLabel("Clear on lock")
+        clearOnLockInfo.font = .systemFont(ofSize: 11.5, weight: .regular)
+        let clearOnLockTextStack = NSStackView(views: [clearOnLockLabel, clearOnLockInfo])
+        clearOnLockTextStack.orientation = .vertical
+        clearOnLockTextStack.alignment = .leading
+        clearOnLockTextStack.spacing = 3
+        clearOnLockSwitch.target = self
+        clearOnLockSwitch.action = #selector(changeClearOnLock)
+        clearOnLockSwitch.setAccessibilityLabel("Clear clipboard history on lock")
+        clearOnLockSwitch.setAccessibilityTitleUIElement(clearOnLockLabel)
+        populateCard(clipboardCard, rows: [clipboardRow, makeCardRow(left: clearOnLockTextStack, right: clearOnLockSwitch)])
 
         for heading in [appearanceHeading, shortcutsHeading, clipboardHeading] {
             heading.font = .systemFont(ofSize: 11.5, weight: .semibold)
@@ -408,6 +421,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         selectionSlideSwitch.isWindowActive = active
         loginSwitch.isWindowActive = active
         clipboardSwitch.isWindowActive = active
+        clearOnLockSwitch.isWindowActive = active
         recordButton.isWindowActive = active
         clearClipboardButton.isWindowActive = active
     }
@@ -474,6 +488,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         showClipboardSettings(shortcutRegistered: updateClipboard())
     }
 
+    @objc private func changeClearOnLock() { clipboard.clearsOnLock = clearOnLockSwitch.isOn }
+
     @objc private func clearClipboardHistory() {
         clipboard.clear()
         clearClipboardButton.isHidden = true
@@ -487,6 +503,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
     private func showClipboardSettings(shortcutRegistered: Bool) {
         clipboardSwitch.isOn = clipboard.isEnabled
+        clearOnLockSwitch.isOn = clipboard.clearsOnLock
         clearClipboardButton.isHidden = clipboard.entries.isEmpty
         clearClipboardButton.isEnabled = !clipboard.entries.isEmpty
         if clipboard.isEnabled {
@@ -530,6 +547,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         selectionSlideSwitch.theme = theme
         loginSwitch.theme = theme
         clipboardSwitch.theme = theme
+        clearOnLockSwitch.theme = theme
         recordButton.theme = theme
         clearClipboardButton.theme = theme
         clearGlyph.contentTintColor = palette.muted
@@ -548,6 +566,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         statusMessage.textColor = palette.subtext
         loginInfo.textColor = palette.subtext
         clipboardInfo.textColor = palette.subtext
+        clearOnLockInfo.textColor = palette.subtext
         applyStatusIcon(currentStatusKind)
         rebuildShortcutKeycaps()
     }

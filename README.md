@@ -78,7 +78,7 @@ If you used **Open at login** with the 0.1.0 formula, turn it on again after upg
 
 Press <kbd>⌘</kbd> <kbd>,</kbd> in Psst to change the shortcut, switch layouts, or choose a Catppuccin theme.
 
-**Clipboard history is off by default.** Enable it to keep up to 50 text clips on your Mac. Press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> to find one.
+**Clipboard history is off by default.** Enable it to keep up to 50 text clips on your Mac. Press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> to find one, and <kbd>→</kbd> to expand a long one. **Clear on lock** deletes them all whenever your Mac locks.
 
 <details>
 <summary>Build and test from source</summary>
