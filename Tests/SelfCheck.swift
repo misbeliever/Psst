@@ -72,6 +72,124 @@ private func checkHomebrewUpgrade() throws {
     }
 }
 
+private func checkUpdateFromMenu() throws {
+    _ = NSApplication.shared
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent("psst-update-\(UUID().uuidString)").resolvingSymlinksInPath()
+    defer { try? files.removeItem(at: root) }
+    // A stand-in for Homebrew in a temporary folder. The real one is never run.
+    func makeKeg(_ version: String) throws -> URL {
+        let app = root.appendingPathComponent("Cellar/psst/\(version)/libexec/Psst.app")
+        try files.createDirectory(at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: app.appendingPathComponent("Contents/MacOS/Psst"),
+                                     withDestinationURL: URL(fileURLWithPath: "/usr/bin/true"))
+        return app
+    }
+    let old = try makeKeg("0.1.8")
+    let new = try makeKeg("0.1.9")
+    for folder in ["opt", "bin"] {
+        try files.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+    }
+    let opt = root.appendingPathComponent("opt/psst")
+    let calls = root.appendingPathComponent("calls")
+    let brew = root.appendingPathComponent("bin/brew")
+    let install = "rm '\(opt.path)'; ln -s '\(root.path)/Cellar/psst/0.1.9' '\(opt.path)'"
+    func prepare(update: String = "", upgrade: String = "") throws {
+        try? files.removeItem(at: opt)
+        try? files.removeItem(at: calls)
+        try files.createSymbolicLink(at: opt, withDestinationURL: root.appendingPathComponent("Cellar/psst/0.1.8"))
+        try """
+        #!/bin/sh
+        echo "$* ask=$HOMEBREW_NO_ASK" >> '\(calls.path)'
+        case "$1" in
+        update) :; \(update.isEmpty ? ":" : update) ;;
+        upgrade) :; \(upgrade.isEmpty ? ":" : upgrade) ;;
+        esac
+        """.write(to: brew, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: brew.path)
+    }
+    func wait(_ what: String, _ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(10)
+        while !condition() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        precondition(condition(), "Timed out: \(what)")
+    }
+
+    let launcher = Launcher()
+    precondition(launcher.homebrewUpdate == nil && launcher.makeUpdateItem() == nil, "Only a formula install can update itself")
+    launcher.homebrewUpdate = HomebrewUpdate(HomebrewInstallation(app: old, home: root)!)
+    var messages: [(title: String, text: String)] = []
+    var opened: [(app: URL, arguments: [String])] = []
+    var opens = true
+    var quits = 0
+    var dimmed: [Bool] = []
+    launcher.showMessage = { messages.append(($0, $1)) }
+    launcher.openUpgrade = { app, config, done in
+        opened.append((app, config.arguments))
+        done(opens, nil)
+    }
+    launcher.quit = { quits += 1 }
+    launcher.dimStatusIcon = { dimmed.append($0) }
+    launcher.onShortcutUnavailable = {}
+    let item = launcher.makeUpdateItem()!
+    func update() {
+        messages = []; opened = []; dimmed = []; quits = 0
+        precondition(item.action == #selector(Launcher.updatePsst) && item.title == "Update Psst…")
+        launcher.updatePsst()
+        precondition(item.action == nil && item.title == "Updating Psst…" && dimmed == [true])
+        launcher.updatePsst() // A second click must not start Homebrew twice.
+        wait("the update") { dimmed == [true, false] }
+        wait("a result") { !messages.isEmpty || quits > 0 }
+        precondition(item.action != nil && item.title == "Update Psst…")
+    }
+
+    // Nothing new: it says so, and Psst keeps running.
+    try prepare()
+    update()
+    let log = try String(contentsOf: calls, encoding: .utf8)
+    precondition(log == "update ask=1\nupgrade --formula psst ask=1\n", log)
+    precondition(messages.count == 1 && messages[0].title == "Psst is up to date" && opened.isEmpty && quits == 0)
+
+    // Homebrew switches the link before it finishes. Psst restarts once, and only after Homebrew is done.
+    let finish = root.appendingPathComponent("finish")
+    try prepare(upgrade: "\(install); while [ ! -f '\(finish.path)' ]; do sleep 0.05; done")
+    launcher.watchHomebrewUpgrades()
+    messages = []; opened = []; dimmed = []
+    launcher.updatePsst()
+    wait("the new link") { opt.resolvingSymlinksInPath().path.hasSuffix("0.1.9") }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    precondition(opened.isEmpty && quits == 0, "Psst must not restart while Homebrew is still working")
+    try Data().write(to: finish)
+    wait("the restart") { quits > 0 }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    precondition(quits == 1 && opened.count == 1 && opened[0].app.path == new.path && messages.isEmpty)
+    precondition(opened[0].arguments == [Launcher.updatedArgument], "The new version must say that it was updated")
+
+    // An unrelated broken tap, or a failed clean-up afterwards, doesn't matter once the new version is installed.
+    try prepare(update: "exit 1", upgrade: "\(install); echo 'Error: clean-up failed'; exit 1")
+    update()
+    precondition(quits == 1 && messages.isEmpty)
+
+    // If the new version won't open, the old one stays and says so.
+    opens = false
+    try prepare(upgrade: install)
+    update()
+    precondition(quits == 0 && messages.count == 1 && messages[0].title.contains("couldn’t reopen"))
+    launcher.hotKeys.unregisterAll()
+
+    // Failures are explained in Homebrew's words. Offline must never look like "up to date".
+    try prepare(upgrade: "echo '==> Upgrading'; echo 'Error: Build failed' >&2; echo 'More log'; exit 1")
+    update()
+    precondition(messages[0].title == "Couldn’t update Psst" && messages[0].text == "Build failed", messages[0].text)
+    try prepare(update: "echo 'Error: Fetching the tap failed!' >&2; exit 1")
+    update()
+    precondition(messages[0].title == "Couldn’t update Psst" && messages[0].text.contains("internet connection")
+                 && messages[0].text.hasSuffix("Fetching the tap failed!"), messages[0].text)
+    try files.removeItem(at: brew)
+    update()
+    precondition(messages[0].title == "Couldn’t update Psst" && !messages[0].text.isEmpty)
+    precondition(HomebrewUpdate.reason(in: "") == "Homebrew stopped without saying why.")
+}
+
 private func checkOpenAtLogin() throws {
     _ = NSApplication.shared
     let files = FileManager.default
@@ -1146,6 +1264,7 @@ enum PsstChecks {
             precondition(p95 < 1.0, String(format: "200-app filter p95 %.3f ms exceeded 1.0 ms budget", p95))
         } else if CommandLine.arguments.contains("--settings-self-check") {
             try checkHomebrewUpgrade()
+            try checkUpdateFromMenu()
             try checkOpenAtLogin()
             checkSettingsActivation()
             print("Settings keyboard and accessibility activation checks passed")

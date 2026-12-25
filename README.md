@@ -65,7 +65,7 @@ If the button is missing, try opening Psst again, then return to Privacy & Secur
 <details>
 <summary>Update Psst</summary>
 
-- **Formula** — Run `brew upgrade --formula psst`. A running Psst switches to the new build automatically. If Psst was closed, it stays closed. The Applications link needs no changes.
+- **Formula** — Choose **Update Psst…** from the menu bar icon (0.1.8 or later). Homebrew builds the new version in about half a minute, and Psst restarts itself. Or run `brew upgrade --formula psst` in Terminal. A running Psst switches to the new build automatically. If Psst was closed, it stays closed. The Applications link needs no changes.
 - **Cask** — Run `brew upgrade --cask psst`. Homebrew asks a running copy of Psst to quit before replacing it. If it doesn’t reopen, run `open /Applications/Psst.app`. macOS may ask for **Open Anyway** again.
 
 **Upgrading from 0.1.0 or 0.1.1?** Quit Psst manually before upgrading. If both copies are running, quit both. After upgrading, run `psst` for the formula or open Psst from Applications for the cask.

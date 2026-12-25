@@ -6,6 +6,17 @@ struct HomebrewInstallation {
     private let optDirectory: URL
     private var app: URL { optDirectory.appendingPathComponent("psst/libexec/Psst.app") }
     private let installedApp: URL
+    var brew: URL { optDirectory.deletingLastPathComponent().appendingPathComponent("bin/brew") }
+
+    /// The version Homebrew has installed since this copy started, if any.
+    var upgradedApp: URL? {
+        let target = app.resolvingSymlinksInPath()
+        guard target.path != installedApp.path,
+              HomebrewInstallation(app: target)?.optDirectory.path == optDirectory.path,
+              FileManager.default.isExecutableFile(atPath: target.appendingPathComponent("Contents/MacOS/Psst").path)
+        else { return nil }
+        return target
+    }
 
     init?(app: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         let bundle = app.resolvingSymlinksInPath()

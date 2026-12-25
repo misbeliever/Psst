@@ -65,6 +65,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var openMenuItem: NSMenuItem?
     private var resetPositionMenuItem: NSMenuItem?
+    private var updateMenuItem: NSMenuItem?
     var applications: [Application] = []
     var results: [LauncherResult] = []
     var renderedQuery: String?
@@ -84,6 +85,26 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     var launchApplication: (URL, NSWorkspace.OpenConfiguration, @escaping (Error?) -> Void) -> Void = { url, config, done in
         NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in done(error) }
     }
+    var openUpgrade: (URL, NSWorkspace.OpenConfiguration, @escaping (Bool, Error?) -> Void) -> Void = { url, config, done in
+        NSWorkspace.shared.openApplication(at: url, configuration: config) { app, error in
+            DispatchQueue.main.async { done(app != nil, error) }
+        }
+    }
+    var quit: () -> Void = { NSApp.terminate(nil) }
+    lazy var dimStatusIcon: (Bool) -> Void = { [weak self] updating in
+        self?.statusItem.button?.appearsDisabled = updating
+        self?.statusItem.button?.toolTip = updating ? "Updating Psst…" : nil
+    }
+    var showMessage: (String, String) -> Void = { title, text in
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        NSApp.activate()
+        alert.runModal()
+    }
+    /// Only a formula install can update itself. Homebrew updates the cask, and macOS then blocks it until approved.
+    lazy var homebrewUpdate = HomebrewInstallation(app: Bundle.main.bundleURL).map(HomebrewUpdate.init)
+    static let updatedArgument = "--updated"
     var terminateApplication: (NSRunningApplication) -> Bool = { $0.terminate() }
     var revealInFinder: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
     var copyPathToPasteboard: (String) -> Bool = { path in
@@ -169,6 +190,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         menu.addItem(openItem)
         menu.addItem(resetPosItem)
         menu.addItem(settingsItem)
+        if let updateItem = makeUpdateItem() { menu.addItem(updateItem) }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Psst", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
@@ -206,6 +228,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
         startFolderWatchers()
         refreshApplications(force: true)
+        if CommandLine.arguments.contains(Self.updatedArgument) {
+            DispatchQueue.main.async { self.showMessage("Psst is updated", "You now have version \(Self.version).") }
+        }
     }
 
     private func startFolderWatchers() {
@@ -244,26 +269,59 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         if !hotKeys.isMainRegistered { onShortcutUnavailable() }
     }
 
-    private func watchHomebrewUpgrades() {
-        upgradeMonitor = HomebrewInstallation(app: Bundle.main.bundleURL)?.watchUpgrades { [weak self] app in
-            guard let self, let bundle = Bundle(url: app),
-                  bundle.bundleIdentifier == Bundle.main.bundleIdentifier else { return }
-            self.upgradeMonitor?.cancel()
-            self.hotKeys.unregisterAll()
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = false
-            config.createsNewApplicationInstance = true
-            NSWorkspace.shared.openApplication(at: app, configuration: config) { running, error in
-                DispatchQueue.main.async {
-                    if running != nil {
-                        NSApp.terminate(nil)
-                    } else {
-                        self.registerHotKeys()
-                        self.watchHomebrewUpgrades()
-                        if let error { NSApp.presentError(error) }
-                    }
-                }
+    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+
+    func makeUpdateItem() -> NSMenuItem? {
+        guard homebrewUpdate != nil else { return nil }
+        let item = NSMenuItem(title: "Update Psst…", action: #selector(updatePsst), keyEquivalent: "")
+        item.target = self
+        updateMenuItem = item
+        return item
+    }
+
+    @objc func updatePsst() {
+        guard let homebrewUpdate, !homebrewUpdate.isRunning else { return }
+        showUpdating(true)
+        homebrewUpdate.start { [weak self] result in
+            guard let self else { return }
+            self.showUpdating(false)
+            switch result {
+            case .updated(let app): self.restart(into: app, updatedFromMenu: true)
+            case .upToDate: self.showMessage("Psst is up to date", "You have the latest version, \(Self.version).")
+            case .failed(let reason): self.showMessage("Couldn’t update Psst", reason)
             }
+        }
+    }
+
+    // An update takes about half a minute, so the dimmed icon shows that it's still going.
+    private func showUpdating(_ updating: Bool) {
+        updateMenuItem?.title = updating ? "Updating Psst…" : "Update Psst…"
+        updateMenuItem?.action = updating ? nil : #selector(updatePsst)
+        dimStatusIcon(updating)
+    }
+
+    func watchHomebrewUpgrades() {
+        upgradeMonitor = homebrewUpdate?.installation.watchUpgrades { [weak self] app in
+            // Homebrew is still working at this point. An update from the menu restarts Psst once it's done.
+            guard let self, self.homebrewUpdate?.isRunning != true else { return }
+            self.restart(into: app, updatedFromMenu: false)
+        }
+    }
+
+    private func restart(into app: URL, updatedFromMenu: Bool) {
+        guard let bundle = Bundle(url: app), bundle.bundleIdentifier == Bundle.main.bundleIdentifier else { return }
+        upgradeMonitor?.cancel()
+        hotKeys.unregisterAll()
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        config.createsNewApplicationInstance = true
+        if updatedFromMenu { config.arguments = [Self.updatedArgument] }
+        openUpgrade(app, config) { [weak self] opened, error in
+            guard let self else { return }
+            if opened { return self.quit() }
+            self.registerHotKeys()
+            self.watchHomebrewUpgrades()
+            self.showMessage("Psst is updated but couldn’t reopen", error?.localizedDescription ?? "Quit Psst and open it again.")
         }
     }
 

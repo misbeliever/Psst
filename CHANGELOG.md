@@ -2,6 +2,7 @@
 
 ## v0.1.8
 
+- New **Update Psst…** in the menu bar menu for Homebrew formula installs. One click asks Homebrew for the latest version and restarts Psst when it’s ready, with no Terminal and no **Open Anyway**. Psst only checks when you click it.
 - Press **→** in Clipboard History to expand the selected clip and read all of it, and **←** to go back. **↑**/**↓** move between clips while expanded, and **Page Up**/**Page Down** (**fn ↑**/**fn ↓**) scroll long ones.
 - New **Clear on lock** option in Settings deletes your clipboard history when your Mac locks, switches user, logs out, restarts or shuts down. It’s off by default.
 - The **Window mode** selection in Settings now slides smoothly between **Expanded** and **Compact**, with a softer, raised look. It respects Reduce Motion.
