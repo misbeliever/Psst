@@ -4,6 +4,7 @@ struct LauncherHistory: Codable {
     private struct Pick: Codable {
         let query: String
         let path: String
+        let timestamp: TimeInterval?
     }
 
     private var picks: [Pick] = []
@@ -11,14 +12,14 @@ struct LauncherHistory: Codable {
     // Only app picks are file paths, and only apps are listed by recency.
     var hasRecentApplications: Bool { picks.contains { $0.path.hasPrefix("/") } }
 
-    mutating func record(_ app: Application, for query: String) {
-        record(.application(app), for: query)
+    mutating func record(_ app: Application, for query: String, at timestamp: TimeInterval = Date().timeIntervalSince1970) {
+        record(.application(app), for: query, at: timestamp)
     }
 
-    mutating func record(_ result: LauncherResult, for query: String) {
+    mutating func record(_ result: LauncherResult, for query: String, at timestamp: TimeInterval = Date().timeIntervalSince1970) {
         guard let key = result.historyKey else { return }
-        picks.append(Pick(query: Self.queryKey(query), path: key))
-        if picks.count > 200 { picks.removeFirst(picks.count - 200) }
+        picks.append(Pick(query: Self.queryKey(query), path: key, timestamp: timestamp))
+        if picks.count > 400 { picks.removeFirst(picks.count - 400) }
     }
 
     var recencyByPath: [String: Int] {
@@ -27,19 +28,32 @@ struct LauncherHistory: Codable {
         return recency
     }
 
-    func preferences(for query: String) -> (counts: [String: Int], preferredPath: String?) {
-        guard !picks.isEmpty else { return ([:], nil) }
+    func preferences(for query: String, now: TimeInterval = Date().timeIntervalSince1970)
+        -> (scores: [String: Double], exactCounts: [String: Int], preferredPath: String?) {
+        guard !picks.isEmpty else { return ([:], [:], nil) }
         let key = Self.queryKey(query)
-        var counts: [String: Int] = [:]
+        var scores: [String: Double] = [:]
+        var exactCounts: [String: Int] = [:]
         var lastPath: String?
         var preferredPath: String?
-        for pick in picks where pick.query == key {
-            counts[pick.path, default: 0] += 1
-            // Only the two most recent choices for this query can override an exact match.
-            preferredPath = lastPath == pick.path ? pick.path : nil
-            lastPath = pick.path
+        for pick in picks {
+            let weight: Double
+            if pick.query == key {
+                weight = 1.0
+                exactCounts[pick.path, default: 0] += 1
+                // Only the two most recent choices for this query can override an exact match.
+                preferredPath = lastPath == pick.path ? pick.path : nil
+                lastPath = pick.path
+            } else if !key.isEmpty, !pick.query.isEmpty, key.hasPrefix(pick.query) {
+                weight = 0.35
+            } else {
+                continue
+            }
+            let ageDays = max(0, (now - (pick.timestamp ?? now)) / 86_400)
+            let decay = pow(0.5, ageDays / 14.0)
+            scores[pick.path, default: 0] += weight * decay
         }
-        return (counts, preferredPath)
+        return (scores, exactCounts, preferredPath)
     }
 
     private static func queryKey(_ query: String) -> String {
@@ -96,21 +110,20 @@ enum LauncherResult: Equatable {
         }
         guard let compiled = CompiledQuery(query) else { return [] }
         let preferences = history.preferences(for: query)
-        var matches: [(result: Self, rank: Int, picks: Int)] = []
+        var matches: [(result: Self, rank: Int, score: Double, exactPicks: Int)] = []
         matches.reserveCapacity(16)
 
         func add(_ result: Self, rank: Int) {
-            guard !preferences.counts.isEmpty, let key = result.historyKey else {
-                matches.append((result, rank, 0))
+            guard !preferences.scores.isEmpty, let key = result.historyKey else {
+                matches.append((result, rank, 0, 0))
                 return
             }
             let effectiveRank = preferences.preferredPath == key ? -1 : rank
-            matches.append((result, effectiveRank, preferences.counts[key] ?? 0))
+            matches.append((result, effectiveRank, preferences.scores[key] ?? 0, preferences.exactCounts[key] ?? 0))
         }
 
         for app in applications {
-            guard app.name.utf8.count >= compiled.compactASCII.count else { continue }
-            if let rank = Self.rank(indexed: app.indexedName, query: compiled) {
+            if let rank = Self.rank(application: app, query: compiled) {
                 add(.application(app), rank: rank)
             }
         }
@@ -128,7 +141,11 @@ enum LauncherResult: Equatable {
 
         matches.sort {
             if $0.rank <= 0 || $1.rank <= 0 { return $0.rank < $1.rank }
-            if $0.picks != $1.picks { return $0.picks > $1.picks }
+            let strong0 = $0.exactPicks >= 2 || $0.score >= 1.5
+            let strong1 = $1.exactPicks >= 2 || $1.score >= 1.5
+            if $0.rank == 1, $1.rank >= 2, !strong1 { return true }
+            if $1.rank == 1, $0.rank >= 2, !strong0 { return false }
+            if abs($0.score - $1.score) > 0.001 { return $0.score > $1.score }
             return $0.rank < $1.rank
         }
         return matches.map(\.result)
@@ -136,14 +153,50 @@ enum LauncherResult: Equatable {
 
     func rank(for query: String) -> Int? {
         guard let compiled = CompiledQuery(query) else { return nil }
-        if case let .systemSetting(pane) = self {
+        switch self {
+        case let .systemSetting(pane):
             return Self.rank(pane: IndexedPane(pane), query: compiled)
+        case let .application(app):
+            return Self.rank(application: app, query: compiled)
+        default:
+            guard name.utf8.count >= compiled.compactASCII.count else { return nil }
+            return Self.rank(indexed: IndexedText(name), query: compiled)
         }
-        guard name.utf8.count >= compiled.compactASCII.count else { return nil }
-        if case let .application(app) = self {
-            return Self.rank(indexed: app.indexedName, query: compiled)
+    }
+
+    func matchedAlias(for query: String) -> String? {
+        guard case let .systemSetting(pane) = self, let compiled = CompiledQuery(query) else { return nil }
+        let nameRank = Self.rank(indexed: IndexedText(pane.name), query: compiled)
+        var best: (alias: String, rank: Int)?
+        for alias in pane.aliases {
+            guard let rawRank = Self.rank(indexed: IndexedText(alias), query: compiled), rawRank <= 2 else { continue }
+            let mapped = rawRank == 0 ? 1 : 4
+            if best == nil || mapped < best!.rank {
+                best = (alias, mapped)
+            }
         }
-        return Self.rank(indexed: IndexedText(name), query: compiled)
+        guard let best else { return nil }
+        if let nameRank, nameRank <= best.rank { return nil }
+        return best.alias
+    }
+
+    static func clipboardPreview(for text: String, query: String = "") -> String {
+        let collapsed = text
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedQuery.isEmpty,
+           let range = collapsed.range(of: trimmedQuery, options: [.caseInsensitive, .diacriticInsensitive]) {
+            let startOffset = collapsed.distance(from: collapsed.startIndex, to: range.lowerBound)
+            if startOffset > 180 {
+                let windowOffset = max(0, startOffset - 40)
+                let sliceStart = collapsed.index(collapsed.startIndex, offsetBy: windowOffset)
+                let sliceEnd = collapsed.index(sliceStart, offsetBy: 239, limitedBy: collapsed.endIndex) ?? collapsed.endIndex
+                return "…" + String(collapsed[sliceStart..<sliceEnd])
+            }
+        }
+        return String(collapsed.prefix(240))
     }
 
     private struct CompiledQuery {
@@ -231,7 +284,7 @@ enum LauncherResult: Equatable {
 
     private static let settingsIndexedName = IndexedText("Psst Settings")
     private static let clipboardIndexedName = IndexedText("Clipboard History")
-    private static let indexedPanes = SystemSettingPane.all.map(IndexedPane.init)
+    private static let indexedPanes = SystemSettingPane.available.map(IndexedPane.init)
 
     private static func lowerASCII(_ byte: UInt8) -> UInt8 {
         (65...90).contains(byte) ? byte | 32 : byte
@@ -242,10 +295,15 @@ enum LauncherResult: Equatable {
         let previous = bytes[index - 1]
         let current = bytes[index]
         switch previous {
-        case 97...122: return (65...90).contains(current)
-        case 65...90: return false
-        case 48...57: return (97...122).contains(lowerASCII(current))
-        default: return true
+        case 97...122:
+            return (65...90).contains(current) || (48...57).contains(current)
+        case 65...90:
+            return ((65...90).contains(current) && index + 1 < bytes.count && (97...122).contains(bytes[index + 1]))
+                || (48...57).contains(current)
+        case 48...57:
+            return (97...122).contains(lowerASCII(current))
+        default:
+            return true
         }
     }
 
@@ -270,17 +328,26 @@ enum LauncherResult: Equatable {
         return 0
     }
 
+    private static func rank(application app: Application, query: CompiledQuery) -> Int? {
+        var best = app.name.utf8.count >= query.compactASCII.count
+            ? rank(indexed: app.indexedName, query: query)
+            : nil
+        for alt in app.indexedAlternates {
+            guard let rawRank = rank(indexed: alt, query: query), rawRank <= 2 else { continue }
+            let mapped = rawRank == 0 ? 1 : 4
+            best = min(best ?? mapped, mapped)
+        }
+        return best
+    }
+
     private static func rank(pane: IndexedPane, query: CompiledQuery) -> Int? {
-        if let nameRank = rank(indexed: pane.name, query: query) {
-            return nameRank
-        }
-        var bestAliasRank: Int?
+        var best = rank(indexed: pane.name, query: query)
         for alias in pane.aliases {
-            guard let rank = rank(indexed: alias, query: query), rank <= 2 else { continue }
-            if rank == 0 { return 1 }
-            bestAliasRank = 4
+            guard let rawRank = rank(indexed: alias, query: query), rawRank <= 2 else { continue }
+            let mapped = rawRank == 0 ? 1 : 4
+            best = min(best ?? mapped, mapped)
         }
-        return bestAliasRank
+        return best
     }
 
     private static func rank(indexed: IndexedText, query: CompiledQuery) -> Int? {
@@ -323,7 +390,37 @@ enum LauncherResult: Equatable {
             matched += 1
             if matched == compact.count { return 5 }
         }
+        if matchesTranspositionASCII(bytes, query: pattern) { return 6 }
         return nil
+    }
+
+    private static func matchesTranspositionASCII(_ bytes: [UInt8], query: [UInt8]) -> Bool {
+        guard query.count >= 4, query.count <= bytes.count else { return false }
+        let limit = bytes.count - query.count
+        for start in 0...limit where start == 0 || isWordStart(bytes, at: start) {
+            var swaps = 0
+            var i = 0
+            var valid = true
+            while i < query.count {
+                let b = lowerASCII(bytes[start + i])
+                if b == query[i] {
+                    i += 1
+                    continue
+                }
+                if swaps == 0, i + 1 < query.count,
+                   b == query[i + 1],
+                   lowerASCII(bytes[start + i + 1]) == query[i],
+                   query[i] != query[i + 1] {
+                    swaps = 1
+                    i += 2
+                    continue
+                }
+                valid = false
+                break
+            }
+            if valid && swaps == 1 { return true }
+        }
+        return false
     }
 
     private static func matchesWordBoundariesASCII(_ query: [UInt8], in bytes: [UInt8]) -> Bool {
@@ -362,7 +459,36 @@ enum LauncherResult: Equatable {
         guard !compactQuery.isEmpty else { return nil }
         if Self.matchesWordBoundaries(compactQuery, in: tokens) { return 3 }
         if compactQuery.count >= 3, Self.matchesSubsequence(compactQuery, in: tokens) { return 5 }
+        if Self.matchesTranspositionUnicode(queryChars, in: tokens) { return 6 }
         return nil
+    }
+
+    private static func matchesTranspositionUnicode(_ query: [Character], in tokens: [Token]) -> Bool {
+        guard query.count >= 4, query.count <= tokens.count else { return false }
+        let limit = tokens.count - query.count
+        for start in 0...limit where start == 0 || tokens[start].isWordStart {
+            var swaps = 0
+            var i = 0
+            var valid = true
+            while i < query.count {
+                if tokens[start + i].char == query[i] {
+                    i += 1
+                    continue
+                }
+                if swaps == 0, i + 1 < query.count,
+                   tokens[start + i].char == query[i + 1],
+                   tokens[start + i + 1].char == query[i],
+                   query[i] != query[i + 1] {
+                    swaps = 1
+                    i += 2
+                    continue
+                }
+                valid = false
+                break
+            }
+            if valid && swaps == 1 { return true }
+        }
+        return false
     }
 
     struct Token {
@@ -372,9 +498,16 @@ enum LauncherResult: Equatable {
     }
 
     func matchedIndices(for query: String) -> [Int] {
-        let foldedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let foldedQuery = trimmedQuery.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
         guard !foldedQuery.isEmpty else { return [] }
+        if case let .clipboardEntry(text) = self {
+            let preview = Self.clipboardPreview(for: text, query: trimmedQuery)
+            let tokens = Self.tokens(for: preview)
+            let queryChars = Array(foldedQuery)
+            guard let index = Self.substringIndex(of: queryChars, in: tokens) else { return [] }
+            return (index..<(index + queryChars.count)).map { tokens[$0].sourceIndex }
+        }
         let queryChars = Array(foldedQuery)
         let tokens = Self.tokens(for: name)
         let compactQuery = queryChars.filter { !$0.isWhitespace }
@@ -403,14 +536,19 @@ enum LauncherResult: Equatable {
 
     private static func tokens(for text: String) -> [Token] {
         var result: [Token] = []
-        result.reserveCapacity(text.count)
-        var previous: Character?
-        for (sourceIndex, character) in text.enumerated() {
+        let chars = Array(text)
+        result.reserveCapacity(chars.count)
+        for sourceIndex in chars.indices {
+            let character = chars[sourceIndex]
             let isWordStart: Bool
-            if let previous {
+            if sourceIndex > 0 {
+                let previous = chars[sourceIndex - 1]
                 let prevAlnum = previous.isLetter || previous.isNumber
+                let nextIsLower = sourceIndex + 1 < chars.count && chars[sourceIndex + 1].isLowercase
                 isWordStart = !prevAlnum
                     || (previous.isLowercase && character.isUppercase)
+                    || (previous.isUppercase && character.isUppercase && nextIsLower)
+                    || (previous.isLetter && character.isNumber)
                     || (previous.isNumber && character.isLetter)
             } else {
                 isWordStart = true
@@ -419,7 +557,6 @@ enum LauncherResult: Equatable {
             for (offset, foldedChar) in folded.enumerated() {
                 result.append(Token(char: foldedChar, isWordStart: offset == 0 && isWordStart, sourceIndex: sourceIndex))
             }
-            previous = character
         }
         return result
     }

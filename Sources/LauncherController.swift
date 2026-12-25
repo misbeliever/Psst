@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 
 final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableViewDataSource,
                       NSTableViewDelegate, NSWindowDelegate {
-    let panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 416),
+    let panel = LauncherPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 420),
                                       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     let surface = LauncherSurface()
     let searchHeader = NSView()
@@ -51,6 +51,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     var appearance = LauncherAppearance(defaults: .psst)
     let icons = NSCache<NSURL, NSImage>()
+    private let iconQueue = DispatchQueue(label: "local.psst.icons", qos: .userInitiated)
+    private var pendingIconURLs: Set<URL> = []
+    private lazy var clipboardCommandIcon = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
+    private lazy var clipboardEntryIcon = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
+    private var folderMonitors: [DispatchSourceFileSystemObject] = []
+    private var folderRefreshWork: DispatchWorkItem?
     var paneIcons: [String: NSImage] = [:]
     lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     var applications: [Application] = []
@@ -77,9 +83,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     var terminateApplication: (NSRunningApplication) -> Bool = { $0.terminate() }
     let clipboard = ClipboardHistory()
     var showingClipboard = false
+    var openedDirectlyInClipboard = false
     var settingsLoaded = false
     var previewingFromSettings = false
-    var settingsIconCache: (theme: LauncherTheme, image: NSImage)?
+    var settingsIconCache: (theme: LauncherTheme, isLight: Bool, image: NSImage)?
     lazy var settings: ShortcutSettings = {
         let controller = ShortcutSettings(
             update: { [weak self] in self?.setShortcut($0) ?? false },
@@ -173,7 +180,33 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(
             self, selector: #selector(displayOptionsChanged), name: NSColor.systemColorsDidChangeNotification, object: nil)
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(displayOptionsChanged),
+            name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
+        startFolderWatchers()
         refreshApplications(force: true)
+    }
+
+    private func startFolderWatchers() {
+        guard folderMonitors.isEmpty else { return }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let paths = ["/Applications", "/System/Applications", "/System/Library/CoreServices/Applications",
+                     home.appendingPathComponent("Applications").path]
+        for path in paths {
+            let fd = open(path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+            source.setEventHandler { [weak self] in
+                guard let self else { return }
+                self.folderRefreshWork?.cancel()
+                let work = DispatchWorkItem { [weak self] in self?.refreshApplications(force: true) }
+                self.folderRefreshWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+            }
+            source.setCancelHandler { close(fd) }
+            source.resume()
+            folderMonitors.append(source)
+        }
     }
 
     func registerHotKeys() {
@@ -281,6 +314,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     func applicationWillTerminate(_ notification: Notification) {
         upgradeMonitor?.cancel()
+        folderRefreshWork?.cancel()
+        for monitor in folderMonitors { monitor.cancel() }
+        folderMonitors.removeAll()
         runningApps.stop()
         hotKeys.unregisterAll()
         clipboard.stop()
@@ -359,6 +395,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         // A previous launch may still finish, but its error belongs to the old search.
         pendingLaunchID = nil
         previewingFromSettings = false
+        openedDirectlyInClipboard = clipboardMode
         panel.lastDragOrigin = nil
         resetFooterHints()
         if !clipboardMode, resultsWarmForEmptyAppMode, !showingClipboard, search.stringValue.isEmpty, !needsTableReload {
@@ -421,19 +458,22 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                     showSettings()
                     return true
                 }
-                if let index = Self.quickLaunchKeyCodes.firstIndex(of: event.keyCode),
-                   results.indices.contains(index) {
-                    table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-                    table.scrollRowToVisible(index)
-                    openSelection()
-                    return true
+                if let index = Self.quickLaunchKeyCodes.firstIndex(of: event.keyCode) {
+                    let firstVisible = max(0, table.rows(in: table.visibleRect).location)
+                    let target = firstVisible + index
+                    if results.indices.contains(target) {
+                        table.selectRowIndexes(IndexSet(integer: target), byExtendingSelection: false)
+                        table.scrollRowToVisible(target)
+                        openSelection()
+                        return true
+                    }
                 }
             }
         }
         guard showingClipboard else { return false }
         if event.keyCode == kVK_Escape, modifiers.isEmpty {
             if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
-            setClipboardMode(false)
+            if openedDirectlyInClipboard { dismiss() } else { setClipboardMode(false) }
             return true
         }
         guard event.keyCode == kVK_Delete, modifiers == .command else { return false }
@@ -465,6 +505,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     func dismiss() {
         previewingFromSettings = false
+        openedDirectlyInClipboard = false
         lastAnnouncement = nil
         panel.orderOut(nil)
         scheduleOffscreenPrepare()
@@ -567,7 +608,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             navigateKey.text = "⌘⌫"
             navigateLabel.stringValue = "Delete"
             closeKey.text = "Esc"
-            closeLabel.stringValue = "Back"
+            closeLabel.stringValue = openedDirectlyInClipboard ? "Close" : "Back"
         } else {
             navigateKey.text = "↑↓"
             navigateLabel.stringValue = "Navigate"
@@ -620,7 +661,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         if frame.height != height || frame.width != layout.width {
             frame.origin.y += frame.height - height
             frame.size = NSSize(width: layout.width, height: height)
-            if let screen = panel.screen { frame.origin.y = max(screen.visibleFrame.minY, frame.origin.y) }
+            if let screen = panel.screen {
+                let area = screen.visibleFrame
+                frame.origin.y = max(area.minY, min(frame.origin.y, area.maxY - height))
+            }
             panel.lastDragOrigin = nil
             panel.setFrame(frame, display: panel.isVisible)
             if panel.isVisible { panel.invalidateShadow() }
@@ -693,6 +737,38 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         return view
     }
 
+    private func icon(for app: Application, row: Int) -> NSImage? {
+        let key = app.url as NSURL
+        if let cached = icons.object(forKey: key) { return cached }
+        guard pendingIconURLs.insert(app.url).inserted else { return nil }
+        let url = app.url
+        let iconSize = appearance.layout.iconSize
+        iconQueue.async { [weak self] in
+            let raw = NSWorkspace.shared.icon(forFile: url.path)
+            let scaled = NSImage(size: NSSize(width: iconSize, height: iconSize), flipped: false) { rect in
+                raw.draw(in: rect)
+                return true
+            }
+            let cost = Int(iconSize * iconSize * 4 * 4)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.pendingIconURLs.remove(url)
+                self.icons.setObject(scaled, forKey: key, cost: cost)
+                if self.results.indices.contains(row),
+                   case let .application(current) = self.results[row],
+                   current.url == url {
+                    self.table.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+                } else if let idx = self.results.firstIndex(where: {
+                    if case let .application(current) = $0 { return current.url == url }
+                    return false
+                }) {
+                    self.table.reloadData(forRowIndexes: IndexSet(integer: idx), columnIndexes: IndexSet(integer: 0))
+                }
+            }
+        }
+        return nil
+    }
+
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let result = results[row]
         let cell = tableView.makeView(withIdentifier: LauncherResultCell.reuseIdentifier, owner: self)
@@ -703,11 +779,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         let matched = query.isEmpty ? Set<Int>() : Set(result.matchedIndices(for: query))
         switch result {
         case let .application(app):
-            let key = app.url as NSURL
-            let icon = icons.object(forKey: key) ?? NSWorkspace.shared.icon(forFile: app.url.path)
-            icons.setObject(icon, forKey: key)
+            let appIcon = icon(for: app, row: row)
             let isRunning = runningApplication(for: app) != nil
-            cell.display(name: result.name, matchedIndices: matched, location: app.location, icon: icon,
+            cell.display(name: result.name, matchedIndices: matched, location: app.location, icon: appIcon,
                          tooltip: app.url.path, isRunning: isRunning,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         case let .systemSetting(pane):
@@ -716,29 +790,35 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
                 paneIcons[pane.extensionID] = image
                 return image
             }()
-            cell.display(name: pane.name, matchedIndices: matched, location: pane.section, icon: icon,
+            let subtitle: String
+            if let alias = result.matchedAlias(for: query), !pane.section.localizedCaseInsensitiveContains(alias) {
+                subtitle = "\(pane.section) · \(alias)"
+            } else {
+                subtitle = pane.section
+            }
+            cell.display(name: pane.name, matchedIndices: matched, location: subtitle, icon: icon,
                          tooltip: pane.url.absoluteString, isRunning: false,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         case .settings:
+            let isLight = appearance.theme.resolvedIsLight(for: panel.effectiveAppearance)
             let icon: NSImage
-            if let cached = settingsIconCache, cached.theme == appearance.theme {
+            if let cached = settingsIconCache, cached.theme == appearance.theme, cached.isLight == isLight {
                 icon = cached.image
             } else {
                 icon = MidnightPeek.settingsRowIcon(theme: appearance.theme)
-                settingsIconCache = (appearance.theme, icon)
+                settingsIconCache = (appearance.theme, isLight, icon)
             }
             cell.display(name: result.name, matchedIndices: matched, location: "Preferences", icon: icon,
                          tooltip: nil, isRunning: false, shortcutNumber: shortcutNumber,
                          isSelected: isSelected, appearance: appearance)
         case .clipboardHistory:
-            let icon = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
             cell.display(name: result.name, matchedIndices: matched, location: "Command",
-                         icon: icon, tooltip: nil, isRunning: false,
+                         icon: clipboardCommandIcon, tooltip: nil, isRunning: false,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         case let .clipboardEntry(text):
-            let icon = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
-            cell.display(name: result.name, matchedIndices: matched, location: ClipboardHistory.summary(for: text),
-                         icon: icon, tooltip: text, isRunning: false,
+            let preview = LauncherResult.clipboardPreview(for: text, query: query)
+            cell.display(name: preview, matchedIndices: matched, location: clipboard.summary(for: text),
+                         icon: clipboardEntryIcon, tooltip: text, isRunning: false,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         }
         return cell

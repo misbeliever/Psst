@@ -423,11 +423,15 @@ private func checkSystemThemeColors() {
 }
 
 /// Runs a check as if these macOS accessibility settings were on.
-private func withDisplayOptions(contrast: Bool = false, reduceMotion: Bool = false, _ body: () -> Void) {
-    let saved = (DisplayOptions.increaseContrast, DisplayOptions.reduceMotion)
-    defer { (DisplayOptions.increaseContrast, DisplayOptions.reduceMotion) = saved }
+private func withDisplayOptions(contrast: Bool = false, reduceMotion: Bool = false,
+                                reduceTransparency: Bool = false, _ body: () -> Void) {
+    let saved = (DisplayOptions.increaseContrast, DisplayOptions.reduceMotion, DisplayOptions.reduceTransparency)
+    defer {
+        (DisplayOptions.increaseContrast, DisplayOptions.reduceMotion, DisplayOptions.reduceTransparency) = saved
+    }
     DisplayOptions.increaseContrast = { contrast }
     DisplayOptions.reduceMotion = { reduceMotion }
+    DisplayOptions.reduceTransparency = { reduceTransparency }
     body()
 }
 
@@ -645,6 +649,24 @@ private func checkDisplayOptionChanges() {
         launcher.displayOptionsChanged()
         precondition(waitUntil { !launcher.selectionPill.isHidden && !rowDrawsSelection() })
     }
+    let settings = ShortcutSettings(update: { _ in true }, updateAppearance: { _ in },
+                                    clipboard: ClipboardHistory(defaults: UserDefaults(suiteName: "psst.display.test")!),
+                                    updateClipboard: { true })
+    withDisplayOptions(reduceTransparency: true) {
+        settings.redraw()
+        precondition(!settings.opacitySlider.isEnabled && settings.opacityValueLabel.stringValue == "Solid",
+                     "Reduce Transparency must disable the opacity slider and show Solid")
+    }
+    withDisplayOptions(reduceMotion: true) {
+        settings.redraw()
+        precondition(!settings.selectionSlideSwitch.isEnabled,
+                     "Reduce Motion must disable the selection slide switch")
+    }
+    withDisplayOptions {
+        settings.redraw()
+        precondition(settings.opacitySlider.isEnabled && settings.selectionSlideSwitch.isEnabled)
+    }
+    UserDefaults(suiteName: "psst.display.test")?.removePersistentDomain(forName: "psst.display.test")
 }
 
 private func checkShortcutFailureIsReported() {
@@ -903,6 +925,81 @@ enum PsstChecks {
             tvHistory.record(calendar, for: "cal")
             tvHistory.record(remote, for: " tv ")
             precondition(LauncherResult.search("TV", applications: tvApps, history: tvHistory).first == .application(remote))
+
+            // P1: Acronym & digit boundaries
+            let vscode = Application(name: "VSCode", url: URL(fileURLWithPath: "/Applications/VSCode.app"))
+            let pdfViewer = Application(name: "PDFViewer", url: URL(fileURLWithPath: "/Applications/PDFViewer.app"))
+            let logicPro2 = Application(name: "LogicPro2", url: URL(fileURLWithPath: "/Applications/LogicPro2.app"))
+            precondition(LauncherResult.application(vscode).rank(for: "code") == 2)
+            precondition(LauncherResult.application(vscode).rank(for: "vc") == 3)
+            precondition(LauncherResult.application(pdfViewer).rank(for: "pv") == 3)
+            precondition(LauncherResult.application(logicPro2).rank(for: "lp2") == 3)
+
+            // P1: 1-transposition typo tolerance (>= 4 chars only)
+            let safari = Application(name: "Safari", url: URL(fileURLWithPath: "/Applications/Safari.app"))
+            precondition(LauncherResult.application(safari).rank(for: "safrai") == 6)
+            precondition(LauncherResult.application(terminal).rank(for: "temrinal") == 6)
+            precondition(LauncherResult.application(safari).rank(for: "asf") == nil)
+
+            // P1: Alternate app names
+            let ical = Application(name: "Calendar", url: URL(fileURLWithPath: "/System/Applications/Calendar.app"),
+                                   alternateNames: ["iCal"])
+            precondition(LauncherResult.search("ical", applications: [ical]).first == .application(ical))
+
+            // P1: Misclick protection, prefix transfer, and frecency decay
+            let prefixApp = Application(name: "Mail", url: URL(fileURLWithPath: "/Mail.app"))
+            let substringApp = Application(name: "Thermal", url: URL(fileURLWithPath: "/Thermal.app"))
+            var misclickHistory = LauncherHistory()
+            misclickHistory.record(substringApp, for: "ma")
+            precondition(LauncherResult.search("ma", applications: [substringApp, prefixApp], history: misclickHistory)
+                .first == .application(prefixApp), "One misclick must not beat a prefix match")
+
+            let slack = Application(name: "Slack", url: URL(fileURLWithPath: "/Slack.app"))
+            let slate = Application(name: "Slate", url: URL(fileURLWithPath: "/Slate.app"))
+            var prefixHistory = LauncherHistory()
+            let now = Date().timeIntervalSince1970
+            prefixHistory.record(slack, for: "sl", at: now)
+            prefixHistory.record(slack, for: "sl", at: now)
+            precondition(LauncherResult.search("sla", applications: [slate, slack], history: prefixHistory)
+                .first == .application(slack), "Prefix picks should transfer to longer queries")
+
+            var decayHistory = LauncherHistory()
+            let old = now - (60 * 86_400)
+            decayHistory.record(slate, for: "sla", at: old)
+            decayHistory.record(slate, for: "sla", at: old)
+            decayHistory.record(slack, for: "sla", at: now)
+            precondition(LauncherResult.search("sla", applications: [slate, slack], history: decayHistory)
+                .first == .application(slack), "Recent picks must outweigh stale picks")
+
+            // P1: Pane alias best-rank & matchedAlias subtitle helper
+            let wifiPane = LauncherResult.systemSetting(SystemSettingPane.all.first { $0.name == "Wi-Fi" }!)
+            precondition(wifiPane.rank(for: "wifi") == 1)
+            let appearancePane = LauncherResult.systemSetting(SystemSettingPane.all.first { $0.name == "Appearance" }!)
+            precondition(appearancePane.matchedAlias(for: "dark mode") == "Dark Mode")
+            precondition(appearancePane.matchedAlias(for: "appearance") == nil)
+
+            // P1: Clipboard snippet windowing & substring-only highlighting
+            let longPrefix = String(repeating: "a", count: 260)
+            let clipText = longPrefix + " needleValue " + String(repeating: "b", count: 40)
+            let clipPreview = LauncherResult.clipboardPreview(for: clipText, query: "needle")
+            precondition(clipPreview.hasPrefix("…") && clipPreview.contains("needleValue"))
+            let clipResult = LauncherResult.clipboardEntry(clipText)
+            let clipHighlights = clipResult.matchedIndices(for: "needle")
+            precondition(clipHighlights.count == 6)
+            precondition(LauncherResult.clipboardEntry("hello world").matchedIndices(for: "zqx").isEmpty)
+
+            // P1: Direct clipboard Esc closes instead of switching back to apps
+            let directLauncher = Launcher()
+            directLauncher.configurePanel()
+            directLauncher.prepareForPresentation(clipboardMode: true)
+            directLauncher.setClipboardMode(true)
+            let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                       windowNumber: 0, context: nil, characters: "\u{1b}",
+                                       charactersIgnoringModifiers: "\u{1b}", isARepeat: false,
+                                       keyCode: UInt16(kVK_Escape))!
+            precondition(directLauncher.openedDirectlyInClipboard)
+            precondition(directLauncher.handlePanelKey(esc))
+            precondition(!directLauncher.openedDirectlyInClipboard)
             precondition(LauncherResult.search("t", applications: tvApps, history: tvHistory).first == .application(tv))
             precondition(LauncherResult.search("tv", applications: [tv], history: tvHistory) == [.application(tv)])
             tvHistory.record(tv, for: "tv")

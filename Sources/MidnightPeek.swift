@@ -224,6 +224,10 @@ final class MidnightPeekMark: LauncherButton {
         let dy = (bounds.height - side) / 2
         (AffineTransform(translationByX: dx, byY: dy) as NSAffineTransform).concat()
         (AffineTransform(scaleByX: side / 1_000, byY: side / 1_000) as NSAffineTransform).concat()
+        // Re-center and slightly enlarge the silhouette (original y: 315...790 -> optical center y: 500).
+        (AffineTransform(translationByX: 500, byY: 500) as NSAffineTransform).concat()
+        (AffineTransform(scaleByX: 1.18, byY: 1.18) as NSAffineTransform).concat()
+        (AffineTransform(translationByX: -500, byY: -552) as NSAffineTransform).concat()
 
         let palette = theme.palette
         let fill = (hovered ? palette.text : palette.subtext).withAlphaComponent(hovered ? 0.92 : 0.72)

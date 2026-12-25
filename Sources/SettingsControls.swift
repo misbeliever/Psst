@@ -7,6 +7,7 @@ final class GlassCardView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let palette = theme.palette
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let contrast = DisplayOptions.increaseContrast()
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
 
@@ -14,10 +15,10 @@ final class GlassCardView: NSView {
         path.fill()
 
         let stroke: NSColor = isLight
-            ? palette.border.withAlphaComponent(0.36)
-            : NSColor.white.withAlphaComponent(0.10)
+            ? palette.border.withAlphaComponent(contrast ? 0.68 : 0.36)
+            : NSColor.white.withAlphaComponent(contrast ? 0.28 : 0.10)
         stroke.setStroke()
-        path.lineWidth = 1
+        path.lineWidth = contrast ? 1.25 : 1
         path.stroke()
     }
 }
@@ -192,9 +193,14 @@ final class ThemeSwitch: SettingsButton {
 
     required init?(coder: NSCoder) { nil }
 
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let palette = theme.palette
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let contrast = DisplayOptions.increaseContrast()
         let trackRect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let radius = trackRect.height / 2
         let trackPath = NSBezierPath(roundedRect: trackRect, xRadius: radius, yRadius: radius)
@@ -203,6 +209,11 @@ final class ThemeSwitch: SettingsButton {
             let activeFill = theme.accentColor(windowActive: isWindowActive, appearance: effectiveAppearance)
             activeFill.setFill()
             trackPath.fill()
+            if contrast {
+                palette.accentText.setStroke()
+                trackPath.lineWidth = 1.25
+                trackPath.stroke()
+            }
         } else {
             let offFill: NSColor = isLight
                 ? palette.surface1.withAlphaComponent(isWindowActive ? 0.78 : 0.55)
@@ -210,10 +221,10 @@ final class ThemeSwitch: SettingsButton {
             offFill.setFill()
             trackPath.fill()
             let stroke: NSColor = isLight
-                ? palette.border.withAlphaComponent(0.35)
-                : NSColor.white.withAlphaComponent(0.10)
+                ? palette.border.withAlphaComponent(contrast ? 0.78 : 0.35)
+                : NSColor.white.withAlphaComponent(contrast ? 0.42 : 0.10)
             stroke.setStroke()
-            trackPath.lineWidth = 1
+            trackPath.lineWidth = contrast ? 1.25 : 1
             trackPath.stroke()
         }
 
@@ -441,7 +452,7 @@ final class ThemeSwatchButton: SettingsButton {
 
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 54),
-            heightAnchor.constraint(equalToConstant: 46),
+            heightAnchor.constraint(equalToConstant: 48),
             caption.centerXAnchor.constraint(equalTo: centerXAnchor),
             caption.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
@@ -509,12 +520,13 @@ final class ThemeSwatchButton: SettingsButton {
             ring.lineWidth = 1.8
             ring.stroke()
         } else {
+            let contrast = DisplayOptions.increaseContrast()
             let border = NSBezierPath(roundedRect: swatchRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6.5, yRadius: 6.5)
             let strokeColor: NSColor = isLight
-                ? activePalette.border.withAlphaComponent(hovered ? 0.72 : 0.45)
-                : NSColor.white.withAlphaComponent(hovered ? 0.34 : 0.16)
+                ? activePalette.border.withAlphaComponent(contrast ? 0.80 : (hovered ? 0.72 : 0.45))
+                : NSColor.white.withAlphaComponent(contrast ? 0.42 : (hovered ? 0.34 : 0.16))
             strokeColor.setStroke()
-            border.lineWidth = 1
+            border.lineWidth = contrast ? 1.25 : 1
             border.stroke()
         }
     }
@@ -548,18 +560,19 @@ final class VersionPillView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let contrast = DisplayOptions.increaseContrast()
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
         let fill: NSColor = isLight
             ? theme.palette.surface0.withAlphaComponent(0.6)
             : NSColor.white.withAlphaComponent(0.08)
         let stroke: NSColor = isLight
-            ? theme.palette.border.withAlphaComponent(0.4)
-            : NSColor.white.withAlphaComponent(0.14)
+            ? theme.palette.border.withAlphaComponent(contrast ? 0.76 : 0.4)
+            : NSColor.white.withAlphaComponent(contrast ? 0.38 : 0.14)
         fill.setFill()
         path.fill()
         stroke.setStroke()
-        path.lineWidth = 1
+        path.lineWidth = contrast ? 1.25 : 1
         path.stroke()
     }
 }
@@ -572,14 +585,20 @@ final class AccentSliderCell: NSSliderCell {
         let palette = theme.palette
         let effective = controlView?.effectiveAppearance ?? .currentDrawing()
         let isLight = theme.resolvedIsLight(for: effective)
+        let contrast = DisplayOptions.increaseContrast()
         let barHeight: CGFloat = 4.5
         let barRect = NSRect(x: rect.minX, y: rect.midY - barHeight / 2, width: rect.width, height: barHeight)
         let trackPath = NSBezierPath(roundedRect: barRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
         let trackColor: NSColor = isLight
-            ? palette.surface1.withAlphaComponent(0.75)
-            : NSColor.white.withAlphaComponent(0.14)
+            ? palette.surface1.withAlphaComponent(contrast ? 0.95 : 0.75)
+            : NSColor.white.withAlphaComponent(contrast ? 0.28 : 0.14)
         trackColor.setFill()
         trackPath.fill()
+        if contrast {
+            (isLight ? palette.border : NSColor.white.withAlphaComponent(0.35)).setStroke()
+            trackPath.lineWidth = 0.75
+            trackPath.stroke()
+        }
 
         let range = max(maxValue - minValue, 0.0001)
         let fraction = CGFloat(min(1, max(0, (doubleValue - minValue) / range)))
@@ -603,9 +622,9 @@ final class AccentSliderCell: NSSliderCell {
         NSBezierPath(ovalIn: circle).fill()
         NSGraphicsContext.restoreGraphicsState()
 
-        NSColor.black.withAlphaComponent(0.12).setStroke()
+        NSColor.black.withAlphaComponent(DisplayOptions.increaseContrast() ? 0.35 : 0.12).setStroke()
         let border = NSBezierPath(ovalIn: circle.insetBy(dx: 0.5, dy: 0.5))
-        border.lineWidth = 0.75
+        border.lineWidth = DisplayOptions.increaseContrast() ? 1.25 : 0.75
         border.stroke()
     }
 }

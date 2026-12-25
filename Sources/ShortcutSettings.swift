@@ -27,19 +27,19 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let swatchButtons: [ThemeSwatchButton] = LauncherTheme.allCases.map { ThemeSwatchButton(theme: $0) }
     private let layoutControl = ThemeSegmentedControl(labels: LauncherLayout.allCases.map(\.title))
     private let opacitySliderCell = AccentSliderCell()
-    private let opacitySlider = NSSlider(value: LauncherAppearance.defaultOpacity,
-                                         minValue: LauncherAppearance.minOpacity,
-                                         maxValue: LauncherAppearance.maxOpacity,
-                                         target: nil, action: nil)
+    let opacitySlider = NSSlider(value: LauncherAppearance.defaultOpacity,
+                                 minValue: LauncherAppearance.minOpacity,
+                                 maxValue: LauncherAppearance.maxOpacity,
+                                 target: nil, action: nil)
     private let clearGlyph = NSImageView()
     private let solidGlyph = NSImageView()
-    private let opacityValueLabel = NSTextField(labelWithString: "55%")
-    private let selectionSlideSwitch = ThemeSwitch()
+    let opacityValueLabel = NSTextField(labelWithString: "55%")
+    let selectionSlideSwitch = ThemeSwitch()
 
     private let shortcutKeysStack = NSStackView()
     let recordButton = ThemePushButton(title: "Change…")
     private let statusDot = RunningDotView()
-    private let statusMessage = NSTextField(wrappingLabelWithString: "")
+    private let statusMessage = NSTextField(labelWithString: "")
 
     let loginSwitch = ThemeSwitch()
     private let loginItem: LoginItem
@@ -176,6 +176,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         // 3. Shortcuts card
         let shortcutLabel = makePrimaryLabel("Global shortcut")
         statusMessage.font = .systemFont(ofSize: 11.5, weight: .regular)
+        statusMessage.maximumNumberOfLines = 1
+        statusMessage.lineBreakMode = .byTruncatingTail
         statusDot.translatesAutoresizingMaskIntoConstraints = false
         let statusRow = NSStackView(views: [statusDot, statusMessage])
         statusRow.orientation = .horizontal
@@ -500,8 +502,16 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         clearGlyph.contentTintColor = palette.muted
         solidGlyph.contentTintColor = palette.subtext
         opacitySliderCell.theme = theme
+        let solidForced = DisplayOptions.reduceTransparency() || DisplayOptions.increaseContrast()
+        opacitySlider.isEnabled = !solidForced
+        opacitySlider.alphaValue = solidForced ? 0.45 : 1.0
+        opacityValueLabel.stringValue = solidForced ? "Solid" : "\(Int((appearance.opacity * 100).rounded()))%"
         opacitySlider.needsDisplay = true
         opacityValueLabel.textColor = palette.subtext
+        let reduceMotion = DisplayOptions.reduceMotion()
+        if reduceMotion { mascot.resetGaze() }
+        selectionSlideSwitch.isEnabled = !reduceMotion
+        selectionSlideSwitch.alphaValue = reduceMotion ? 0.45 : 1.0
         statusMessage.textColor = palette.subtext
         loginInfo.textColor = palette.subtext
         clipboardInfo.textColor = palette.subtext
@@ -532,7 +542,8 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         recordButton.isAccent = true
         recordButton.setAccessibilityLabel("Cancel shortcut recording")
         statusDot.color = currentAppearance.theme.palette.accent
-        statusMessage.stringValue = "Press any shortcut (e.g. ⌃Space, ⌘Space). Esc to cancel."
+        statusMessage.stringValue = "Press a shortcut (Esc to cancel)"
+        statusMessage.toolTip = "Press any shortcut (e.g. ⌃Space, ⌘Space). Esc to cancel."
         announce("Press any shortcut, or Escape to cancel.")
         symbolicHotKeyToken = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -601,6 +612,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         recordButton.title = "Change…"
         recordButton.isAccent = false
         recordButton.setAccessibilityLabel("Change global shortcut")
+        statusMessage.toolTip = nil
         showCurrentShortcut()
     }
 

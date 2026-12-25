@@ -6,7 +6,7 @@ extension Launcher {
         panel.onCloseRequest = { [weak self] in self?.dismiss() }
         panel.title = "Psst"
         panel.isReleasedWhenClosed = false
-        panel.level = .floating
+        panel.level = .statusBar
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.animationBehavior = .none
         panel.isOpaque = false
@@ -216,6 +216,7 @@ extension Launcher {
         ])
 
         icons.countLimit = 96
+        icons.totalCostLimit = 2 * 1024 * 1024
         applyAppearance()
     }
 
@@ -326,6 +327,7 @@ extension Launcher {
 
         clearButton.contentTintColor = palette.muted
         clipboardPill.theme = theme
+        clipboardPill.isCompact = compact
         peekBadge.theme = theme
         headerDivider.theme = theme
         footerDivider.theme = theme

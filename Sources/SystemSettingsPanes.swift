@@ -1,4 +1,5 @@
 import AppKit
+import IOKit
 
 struct SystemSettingPane: Equatable {
     let name: String
@@ -44,6 +45,15 @@ struct SystemSettingPane: Equatable {
             return true
         }
     }
+
+    private static let hasInternalBattery: Bool = {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return false }
+        IOObjectRelease(service)
+        return true
+    }()
+
+    static let available: [SystemSettingPane] = all.filter { $0.name != "Battery" || hasInternalBattery }
 
     // Verified against /System/Library/ExtensionKit/Extensions on macOS 27
     static let all: [SystemSettingPane] = [

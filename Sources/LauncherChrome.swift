@@ -1,10 +1,53 @@
 import AppKit
 
 final class LauncherSurface: NSView {
-    var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
-    var opacity: Double = LauncherAppearance.defaultOpacity { didSet { needsDisplay = true } }
-    var cornerRadius: CGFloat = 20 { didSet { needsDisplay = true } }
-    var drawRim = true { didSet { needsDisplay = true } }
+    var theme: LauncherTheme = .system { didSet { needsDisplay = true; updateRimLayer() } }
+    var opacity: Double = LauncherAppearance.defaultOpacity { didSet { needsDisplay = true; updateRimLayer() } }
+    var cornerRadius: CGFloat = 20 { didSet { needsDisplay = true; updateRimLayer() } }
+    var drawRim = true { didSet { updateRimLayer() } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        updateRimLayer()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateRimLayer()
+    }
+
+    private func updateRimLayer() {
+        guard let layer else { return }
+        layer.cornerCurve = .continuous
+        layer.cornerRadius = cornerRadius
+        layer.masksToBounds = cornerRadius > 0
+        guard drawRim else {
+            layer.borderWidth = 0
+            layer.borderColor = nil
+            return
+        }
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let contrast = DisplayOptions.increaseContrast()
+        let solid = DisplayOptions.reduceTransparency() || contrast
+        let alpha = CGFloat(solid ? 1.0 : opacity)
+        let rimColor: NSColor
+        if isLight {
+            rimColor = palette.border.withAlphaComponent(contrast ? 0.65 : 0.34)
+        } else {
+            let boost: CGFloat = max(0.11, (1.0 - alpha) * 0.26)
+            rimColor = NSColor.white.withAlphaComponent(contrast ? 0.34 : boost)
+        }
+        layer.borderWidth = contrast ? 1.5 : 1.0
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer.borderColor = rimColor.cgColor
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let palette = theme.palette
@@ -12,10 +55,6 @@ final class LauncherSurface: NSView {
         let contrast = DisplayOptions.increaseContrast()
         let solid = DisplayOptions.reduceTransparency() || contrast
         let alpha = CGFloat(solid ? 1.0 : opacity)
-
-        let shape = NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius)
-        NSGraphicsContext.saveGraphicsState()
-        shape.addClip()
 
         palette.base.withAlphaComponent(alpha).setFill()
         bounds.fill()
@@ -35,23 +74,6 @@ final class LauncherSurface: NSView {
             let topBand = NSRect(x: 0, y: bounds.height * 0.56, width: bounds.width, height: bounds.height * 0.44)
             sheen?.draw(in: topBand, angle: -90)
         }
-
-        NSGraphicsContext.restoreGraphicsState()
-
-        guard drawRim else { return }
-        let rimRect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let rim = NSBezierPath(roundedRect: rimRect, xRadius: max(0, cornerRadius - 0.5),
-                               yRadius: max(0, cornerRadius - 0.5))
-        rim.lineWidth = contrast ? 1.5 : 1.0
-        let rimColor: NSColor
-        if isLight {
-            rimColor = palette.border.withAlphaComponent(contrast ? 0.65 : 0.34)
-        } else {
-            let boost: CGFloat = max(0.11, (1.0 - alpha) * 0.26)
-            rimColor = NSColor.white.withAlphaComponent(contrast ? 0.34 : boost)
-        }
-        rimColor.setStroke()
-        rim.stroke()
     }
 }
 
@@ -62,9 +84,10 @@ final class HairlineView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let contrast = DisplayOptions.increaseContrast()
         let color = isLight
-            ? theme.palette.border.withAlphaComponent(0.32)
-            : NSColor.white.withAlphaComponent(0.09)
+            ? theme.palette.border.withAlphaComponent(contrast ? 0.65 : 0.32)
+            : NSColor.white.withAlphaComponent(contrast ? 0.28 : 0.09)
         color.setFill()
         bounds.fill()
     }
@@ -76,9 +99,15 @@ final class FooterWashView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
-        let alpha: CGFloat = isLight
-            ? max(0.14, CGFloat(opacity) * 0.42)
-            : max(0.10, CGFloat(opacity) * 0.30)
+        let solid = DisplayOptions.reduceTransparency() || DisplayOptions.increaseContrast()
+        let alpha: CGFloat
+        if solid {
+            alpha = 1.0
+        } else if isLight {
+            alpha = max(0.14, CGFloat(opacity) * 0.42)
+        } else {
+            alpha = max(0.10, CGFloat(opacity) * 0.30)
+        }
         theme.palette.mantle.withAlphaComponent(alpha).setFill()
         bounds.fill()
     }
@@ -141,22 +170,23 @@ final class KeycapView: NSView {
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
 
+        let contrast = DisplayOptions.increaseContrast()
         let fill: NSColor
         let border: NSColor
         if isAccent {
             fill = palette.accent.withAlphaComponent(isLight ? 0.14 : 0.18)
-            border = palette.accent.withAlphaComponent(isLight ? 0.38 : 0.42)
+            border = contrast ? palette.accentText : palette.accent.withAlphaComponent(isLight ? 0.38 : 0.42)
         } else if isLight {
             fill = palette.surface0.withAlphaComponent(0.55)
-            border = palette.border.withAlphaComponent(0.45)
+            border = palette.border.withAlphaComponent(contrast ? 0.78 : 0.45)
         } else {
             fill = NSColor.white.withAlphaComponent(0.07)
-            border = NSColor.white.withAlphaComponent(0.14)
+            border = NSColor.white.withAlphaComponent(contrast ? 0.38 : 0.14)
         }
         fill.setFill()
         path.fill()
         border.setStroke()
-        path.lineWidth = 1
+        path.lineWidth = contrast ? 1.25 : 1
         path.stroke()
     }
 }
@@ -190,10 +220,17 @@ final class ActionPillButton: LauncherButton {
 
     var theme: LauncherTheme = .system { didSet { updateStyle() } }
     var isActive = false { didSet { updateStyle() } }
+    var isCompact = false { didSet { updateMetrics() } }
     override func accessibilityValue() -> Any? { isActive ? 1 : 0 }
     var cornerRadius: CGFloat = 11 { didSet { needsDisplay = true } }
+    private let baseFontSize: CGFloat
+    private var leadingConstraint: NSLayoutConstraint!
+    private var trailingConstraint: NSLayoutConstraint!
+    private var topConstraint: NSLayoutConstraint!
+    private var bottomConstraint: NSLayoutConstraint!
 
     init(title: String, symbolName: String? = nil, fontSize: CGFloat = 11.5) {
+        self.baseFontSize = fontSize
         super.init(frame: .zero)
         textLabel.stringValue = title
         textLabel.font = .systemFont(ofSize: fontSize, weight: .medium)
@@ -211,17 +248,29 @@ final class ActionPillButton: LauncherButton {
         }
         stack.addArrangedSubview(textLabel)
         addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
-            trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: 9),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: 4)
-        ])
+        leadingConstraint = stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9)
+        trailingConstraint = trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: 9)
+        topConstraint = stack.topAnchor.constraint(equalTo: topAnchor, constant: 4)
+        bottomConstraint = bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: 4)
+        NSLayoutConstraint.activate([leadingConstraint, trailingConstraint, topConstraint, bottomConstraint])
         setAccessibilityRole(.checkBox)
         updateStyle()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private func updateMetrics() {
+        let size = isCompact ? max(10.5, baseFontSize - 1) : baseFontSize
+        textLabel.font = .systemFont(ofSize: size, weight: .medium)
+        iconView.symbolConfiguration = .init(pointSize: size - 0.5, weight: .medium)
+        cornerRadius = isCompact ? 9 : 11
+        leadingConstraint.constant = isCompact ? 7 : 9
+        trailingConstraint.constant = isCompact ? 7 : 9
+        topConstraint.constant = isCompact ? 3 : 4
+        bottomConstraint.constant = isCompact ? 3 : 4
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
 
     var labelText: String {
         get { textLabel.stringValue }
@@ -241,8 +290,16 @@ final class ActionPillButton: LauncherButton {
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
         pressed = true
-        if let action { sendAction(action, to: target) }
+        var inside = true
+        if let window {
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                inside = bounds.contains(convert(next.locationInWindow, from: nil))
+                pressed = inside
+                if next.type == .leftMouseUp { break }
+            }
+        }
         pressed = false
+        if inside, let action { sendAction(action, to: target) }
     }
 
     private func updateStyle() {
@@ -256,6 +313,7 @@ final class ActionPillButton: LauncherButton {
     override func draw(_ dirtyRect: NSRect) {
         let palette = theme.palette
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let contrast = DisplayOptions.increaseContrast()
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
 
@@ -263,20 +321,20 @@ final class ActionPillButton: LauncherButton {
         let border: NSColor
         if isActive {
             fill = palette.accent.withAlphaComponent(isLight ? 0.16 : 0.22)
-            border = palette.accent.withAlphaComponent(0.45)
+            border = contrast ? palette.accentText : palette.accent.withAlphaComponent(0.45)
         } else if isLight {
             let alpha: CGFloat = pressed ? 0.72 : (hovered ? 0.62 : 0.45)
             fill = palette.surface0.withAlphaComponent(alpha)
-            border = palette.border.withAlphaComponent(hovered ? 0.55 : 0.38)
+            border = palette.border.withAlphaComponent(contrast ? 0.75 : (hovered ? 0.55 : 0.38))
         } else {
             let alpha: CGFloat = pressed ? 0.16 : (hovered ? 0.12 : 0.07)
             fill = NSColor.white.withAlphaComponent(alpha)
-            border = NSColor.white.withAlphaComponent(hovered ? 0.24 : 0.15)
+            border = NSColor.white.withAlphaComponent(contrast ? 0.38 : (hovered ? 0.24 : 0.15))
         }
         fill.setFill()
         path.fill()
         border.setStroke()
-        path.lineWidth = 1
+        path.lineWidth = contrast ? 1.25 : 1
         path.stroke()
     }
 }

@@ -8,6 +8,10 @@
 - Shortcut recording now catches real system shortcut conflicts before saving and blocks bare **⌘** commands like **⌘Q**, **⌘W**, and **⌘C**, while keeping simple shortcuts like **⌃Space**, **⌥Space**, and **⌘Space** working.
 - VoiceOver now announces the selected result as you move with the arrow keys, along with empty states, errors, and shortcut recording prompts.
 - Background process exits no longer wake the launcher to rescan running apps, symlinked app updates refresh running state reliably, and release builds now enable Hardened Runtime and clean up launch agents/preferences on `brew uninstall --zap`.
+- Improved search matching: acronym and digit word boundaries (`VSCode`, `PDFViewer`, `LogicPro2`), single-transposition typo tolerance for 4+ character queries (`safrai`, `temrinal`), alternate/English app names (`iCal`, `System Preferences`), and Xcode tools discovery.
+- Ranking now uses 14-day half-life frecency with forward prefix transfer (`sl` helps `sla`) and protects prefix matches from a single accidental click; System Settings alias hits explain the matched alias and hide **Battery** on Macs without an internal battery.
+- Clipboard History now stores clips in a private `0600` backup-excluded file in Application Support, pauses polling during sleep/lock, filters password managers and remote clipboard, promotes reused clips to the top, and centers long-clip search previews on the match.
+- App icons load and scale off the main thread, app folders watch for installs/removals via `DispatchSource`, and visual/ergonomic polish covers continuous squircle rims, non-clipping Settings swatches, single-line shortcut recording status, `.statusBar` panel level, direct-clipboard `Esc`, viewport-aware `⌘1`–`⌘6`, and Reduce Transparency / Reduce Motion / Increase Contrast parity.
 
 ## v0.1.5
 

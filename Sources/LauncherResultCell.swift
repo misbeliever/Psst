@@ -30,8 +30,8 @@ final class LauncherResultCell: NSTableCellView {
         titleRow.centerYAnchor.constraint(equalTo: centerYAnchor),
         titleRow.trailingAnchor.constraint(lessThanOrEqualTo: location.leadingAnchor, constant: -10),
         location.firstBaselineAnchor.constraint(equalTo: name.firstBaselineAnchor),
-        location.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -42),
-        location.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.34)
+        location.trailingAnchor.constraint(equalTo: trailingContainer.leadingAnchor, constant: -10),
+        location.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.38)
     ]
     private lazy var iconWidth = appIcon.widthAnchor.constraint(equalToConstant: 30)
     private lazy var iconHeight = appIcon.heightAnchor.constraint(equalToConstant: 30)
@@ -217,7 +217,7 @@ final class LauncherResultRow: NSTableRowView {
     override func drawBackground(in dirtyRect: NSRect) {
         guard (isHovered || isPressed), !isSelected else { return }
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
-        let rect = bounds.insetBy(dx: 0.5, dy: 2)
+        let rect = bounds.insetBy(dx: 0.5, dy: 2.5)
         let path = NSBezierPath(roundedRect: rect, xRadius: pillRadius, yRadius: pillRadius)
         let fill: NSColor = isLight
             ? theme.palette.surface0.withAlphaComponent(isPressed ? 0.68 : 0.45)
@@ -229,12 +229,12 @@ final class LauncherResultRow: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
         if usesFloatingSelection {
             guard isPressed else { return }
-            let selection = bounds.insetBy(dx: 0.5, dy: 2)
+            let selection = bounds.insetBy(dx: 0.5, dy: 2.5)
             theme.palette.accent.withAlphaComponent(0.08).setFill()
             NSBezierPath(roundedRect: selection, xRadius: pillRadius, yRadius: pillRadius).fill()
             return
         }
-        theme.drawSelection(in: bounds.insetBy(dx: 0.5, dy: 2), radius: pillRadius,
+        theme.drawSelection(in: bounds.insetBy(dx: 0.5, dy: 2.5), radius: pillRadius,
                             appearance: effectiveAppearance, pressed: isPressed)
     }
 }
