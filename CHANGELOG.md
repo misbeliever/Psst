@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.6
 
 - Pressing **⌘Q** while the launcher is open now quits the selected running app instead of quitting Psst, and **⌘W** cleanly dismisses the panel.
 - Pressing **Esc** while composing text with an input method no longer exits Clipboard History or clears your search.
