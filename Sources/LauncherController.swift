@@ -30,8 +30,15 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     let navigateLabel = NSTextField(labelWithString: "Navigate")
     let closeKey = KeycapView("Esc")
     let closeLabel = NSTextField(labelWithString: "Close")
+    let firstLaunchPrefix = NSTextField(labelWithString: "Press")
+    let firstLaunchKey = KeycapView(LauncherShortcut.standard.displayName)
+    let firstLaunchSuffix = NSTextField(labelWithString: "anytime")
+    let navGroup = NSStackView()
+    let closeGroup = NSStackView()
+    let firstLaunchHintGroup = NSStackView()
     let statusMessage = NSTextField(labelWithString: "")
     let openTrigger = FooterActionButton()
+    let clipboardPreview = ClipboardPreviewView()
 
     lazy var headerHeight = searchHeader.heightAnchor.constraint(equalToConstant: appearance.layout.searchHeight)
     lazy var sectionHeight = sectionHeader.heightAnchor.constraint(equalToConstant: appearance.layout.sectionHeight)
@@ -51,9 +58,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     var appearance = LauncherAppearance(defaults: .psst)
     let iconStore = IconStore()
-    private var folderMonitors: [DispatchSourceFileSystemObject] = []
-    private var folderRefreshWork: DispatchWorkItem?
+    private var folderWatcher: ApplicationFolderWatcher?
     lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private var openMenuItem: NSMenuItem?
+    private var resetPositionMenuItem: NSMenuItem?
     var applications: [Application] = []
     var results: [LauncherResult] = []
     var renderedQuery: String?
@@ -74,9 +82,19 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in done(error) }
     }
     var terminateApplication: (NSRunningApplication) -> Bool = { $0.terminate() }
+    var revealInFinder: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
+    var copyPathToPasteboard: (String) -> Bool = { path in
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        return pb.setString(path, forType: .string)
+    }
     let clipboard = ClipboardHistory()
     var showingClipboard = false
     var openedDirectlyInClipboard = false
+    var activeModifierFlags: NSEvent.ModifierFlags = []
+    var clipboardPreviewOpen = false
+    var firstLaunchHintText: String?
+    private var pendingFirstLaunchPresentation = false
     var settingsLoaded = false
     var previewingFromSettings = false
     lazy var settings: ShortcutSettings = {
@@ -136,11 +154,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             button.image = MidnightPeek.menuBarImage()
         }
         let menu = NSMenu()
-        let openItem = NSMenuItem(title: "Open Psst", action: #selector(toggleFromMenu), keyEquivalent: "")
+        let openItem = NSMenuItem(title: "Open Psst (\(shortcut.displayName))", action: #selector(toggleFromMenu), keyEquivalent: "")
         openItem.target = self
+        openMenuItem = openItem
+        let resetPosItem = NSMenuItem(title: "Reset Window Position", action: #selector(resetWindowPosition), keyEquivalent: "")
+        resetPosItem.target = self
+        resetPosItem.isHidden = PreferencesStore.loadTopLeft() == nil
+        resetPositionMenuItem = resetPosItem
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(openItem)
+        menu.addItem(resetPosItem)
         menu.addItem(settingsItem)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Psst", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -149,6 +173,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         hotKeys.onMainPressed = { [weak self] receivedAt in self?.toggle(receivedAt: receivedAt) }
         hotKeys.onClipboardPressed = { [weak self] in self?.openClipboard() }
         registerHotKeys()
+        if !measure, !PreferencesStore.hasShownFirstLaunch(), hotKeys.isMainRegistered {
+            PreferencesStore.markFirstLaunchShown()
+            pendingFirstLaunchPresentation = true
+        }
         watchHomebrewUpgrades()
         LoginItem.current.replaceOld()
 
@@ -178,25 +206,32 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private func startFolderWatchers() {
-        guard folderMonitors.isEmpty else { return }
+        guard folderWatcher == nil else { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let paths = ["/Applications", "/System/Applications", "/System/Library/CoreServices/Applications",
                      home.appendingPathComponent("Applications").path]
-        for path in paths {
-            let fd = open(path, O_EVTONLY | O_CLOEXEC)
-            guard fd >= 0 else { continue }
-            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
-            source.setEventHandler { [weak self] in
-                guard let self else { return }
-                self.folderRefreshWork?.cancel()
-                let work = DispatchWorkItem { [weak self] in self?.refreshApplications(force: true) }
-                self.folderRefreshWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
-            }
-            source.setCancelHandler { close(fd) }
-            source.resume()
-            folderMonitors.append(source)
+        folderWatcher = ApplicationFolderWatcher(paths: paths) { [weak self] in
+            self?.refreshApplications(force: true)
         }
+    }
+
+    func updateMenuItems() {
+        openMenuItem?.title = "Open Psst (\(shortcut.displayName))"
+        resetPositionMenuItem?.isHidden = PreferencesStore.loadTopLeft() == nil
+    }
+
+    @objc func resetWindowPosition() {
+        PreferencesStore.clearTopLeft()
+        updateMenuItems()
+        guard panel.isVisible,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else {
+            return
+        }
+        let area = screen.visibleFrame
+        let targetOrigin = NSPoint(x: area.midX - panel.frame.width / 2,
+                                   y: max(area.minY, area.midY + 120 - panel.frame.height))
+        panel.lastDragOrigin = nil
+        panel.setFrameOrigin(targetOrigin)
     }
 
     func registerHotKeys() {
@@ -273,6 +308,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
               hotKeys.registerMain(candidate),
               PreferencesStore.saveShortcut(candidate) else { return false }
         shortcut = candidate
+        updateMenuItems()
         return true
     }
 
@@ -303,12 +339,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     func applicationWillTerminate(_ notification: Notification) {
         upgradeMonitor?.cancel()
-        folderRefreshWork?.cancel()
-        for monitor in folderMonitors { monitor.cancel() }
-        folderMonitors.removeAll()
+        folderWatcher?.stop()
+        folderWatcher = nil
         runningApps.stop()
         hotKeys.unregisterAll()
         clipboard.stop()
+        clipboard.flushPersistence()
+        PreferencesStore.flush()
     }
 
     @objc func toggleFromMenu() { toggle(receivedAt: GetCurrentEventTime()) }
@@ -329,8 +366,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             else { setClipboardMode(clipboardMode) }
             return
         }
+        presentPanel(receivedAt: receivedAt, clipboardMode: clipboardMode, preserveFirstLaunchHint: false)
+    }
+
+    func presentPanel(receivedAt: EventTime, clipboardMode: Bool, preserveFirstLaunchHint: Bool) {
         let t0 = measure ? GetCurrentEventTime() : 0
-        prepareForPresentation(clipboardMode: clipboardMode)
+        prepareForPresentation(clipboardMode: clipboardMode, preserveFirstLaunchHint: preserveFirstLaunchHint)
         let tResults = measure ? GetCurrentEventTime() : 0
         let screens = NSScreen.screens
         var targetOrigin: NSPoint?
@@ -378,11 +419,15 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         refreshApplications()
     }
 
-    func prepareForPresentation(clipboardMode: Bool) {
+    func prepareForPresentation(clipboardMode: Bool, preserveFirstLaunchHint: Bool = false) {
         // A previous launch may still finish, but its error belongs to the old search.
         pendingLaunchID = nil
         previewingFromSettings = false
         openedDirectlyInClipboard = clipboardMode
+        activeModifierFlags = []
+        clipboardPreviewOpen = false
+        clipboardPreview.isHidden = true
+        if !preserveFirstLaunchHint { firstLaunchHintText = nil }
         panel.lastDragOrigin = nil
         resetFooterHints()
         if !clipboardMode, resultsWarmForEmptyAppMode, !showingClipboard, search.stringValue.isEmpty, !needsTableReload {
@@ -407,7 +452,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     func setClipboardMode(_ enabled: Bool) {
         showingClipboard = enabled
-        if !enabled { openedDirectlyInClipboard = false }
+        if enabled { firstLaunchHintText = nil }
+        if !enabled {
+            openedDirectlyInClipboard = false
+            clipboardPreviewOpen = false
+            clipboardPreview.isHidden = true
+        }
         table.setAccessibilityLabel(enabled ? "Clipboard History" : "Applications")
         updateSearchPlaceholder()
         search.stringValue = ""
@@ -424,10 +474,15 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         guard let lastOrigin = panel.lastDragOrigin, lastOrigin != frame.origin else { return }
         panel.lastDragOrigin = frame.origin
         PreferencesStore.saveTopLeft(NSPoint(x: frame.minX, y: frame.maxY))
+        updateMenuItems()
     }
 
     func windowDidResignKey(_ notification: Notification) {
         guard !previewingFromSettings else { return }
+        activeModifierFlags = []
+        clipboardPreviewOpen = false
+        clipboardPreview.isHidden = true
+        firstLaunchHintText = nil
         panel.orderOut(nil)
         scheduleOffscreenPrepare()
     }
@@ -435,6 +490,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func dismiss() {
         previewingFromSettings = false
         openedDirectlyInClipboard = false
+        activeModifierFlags = []
+        clipboardPreviewOpen = false
+        clipboardPreview.isHidden = true
+        firstLaunchHintText = nil
         lastAnnouncement = nil
         panel.orderOut(nil)
         scheduleOffscreenPrepare()
@@ -459,6 +518,9 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             if force { pendingForcedRefresh = true }
             return
         }
+        if !force, folderWatcher?.isWatching == true, lastApplicationRefresh > 0 {
+            return
+        }
         let now = ProcessInfo.processInfo.systemUptime
         guard force || now - lastApplicationRefresh >= Self.applicationRefreshInterval else { return }
         lastApplicationRefresh = now
@@ -477,9 +539,17 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     func applyApplicationRefresh(_ applications: [Application]) {
-        guard applications != self.applications else { return }
-        self.applications = applications
-        resultsWarmForEmptyAppMode = false
-        updateResults(preservingSelection: true)
+        if applications != self.applications {
+            self.applications = applications
+            resultsWarmForEmptyAppMode = false
+            updateResults(preservingSelection: true)
+        }
+        if pendingFirstLaunchPresentation {
+            pendingFirstLaunchPresentation = false
+            if !panel.isVisible && !(settingsLoaded && settings.isVisible) {
+                firstLaunchHintText = shortcut.displayName
+                presentPanel(receivedAt: GetCurrentEventTime(), clipboardMode: false, preserveFirstLaunchHint: true)
+            }
+        }
     }
 }

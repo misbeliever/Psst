@@ -28,13 +28,31 @@ extension Launcher {
         table.reloadData(forRowIndexes: IndexSet(integersIn: range), columnIndexes: IndexSet(integer: 0))
     }
 
+    func handleFlagsChanged(_ event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard flags != activeModifierFlags else { return }
+        activeModifierFlags = flags
+        updateFooterForCurrentState()
+    }
+
     func handlePanelKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if modifiers.isEmpty, event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter) {
+        let isReturn = event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter)
+        if isReturn {
             if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
-            // Holding Return must not open the next result after the list changes.
-            if !event.isARepeat { openSelection() }
-            return true
+            if modifiers.isEmpty {
+                // Holding Return must not open the next result after the list changes.
+                if !event.isARepeat { openSelection() }
+                return true
+            }
+            if modifiers == .command {
+                if !event.isARepeat { revealSelectionInFinder() }
+                return true
+            }
+            if modifiers == .option {
+                if !event.isARepeat { copySelectionPath() }
+                return true
+            }
         }
         if modifiers == .command {
             let key = event.charactersIgnoringModifiers?.lowercased()
@@ -55,6 +73,10 @@ extension Launcher {
                     showSettings()
                     return true
                 }
+                if showingClipboard, key == "y" {
+                    setClipboardPreviewOpen(!clipboardPreviewOpen)
+                    return true
+                }
                 if let index = Self.quickLaunchKeyCodes.firstIndex(of: event.keyCode) {
                     let target = firstVisibleShortcutRow + index
                     if results.indices.contains(target) {
@@ -67,9 +89,20 @@ extension Launcher {
             }
         }
         guard showingClipboard else { return false }
+        if modifiers.isEmpty, event.keyCode == UInt16(kVK_Space), search.stringValue.isEmpty {
+            if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
+            if !event.isARepeat { setClipboardPreviewOpen(!clipboardPreviewOpen) }
+            return true
+        }
         if event.keyCode == kVK_Escape, modifiers.isEmpty {
             if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
-            if openedDirectlyInClipboard { dismiss() } else { setClipboardMode(false) }
+            if clipboardPreviewOpen {
+                setClipboardPreviewOpen(false)
+            } else if openedDirectlyInClipboard {
+                dismiss()
+            } else {
+                setClipboardMode(false)
+            }
             return true
         }
         guard event.keyCode == kVK_Delete, modifiers == .command else { return false }
@@ -77,17 +110,24 @@ extension Launcher {
            case let .clipboardEntry(text) = results[table.selectedRow] {
             let row = table.selectedRow
             clipboard.remove(text)
-            if !results.isEmpty {
+            if results.isEmpty {
+                setClipboardPreviewOpen(false)
+            } else {
                 let next = min(row, results.count - 1)
                 table.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false)
                 table.scrollRowToVisible(next)
+                if clipboardPreviewOpen { updateClipboardPreviewContent() }
             }
         }
         return true
     }
 
     func controlTextDidBeginEditing(_ obj: Notification) { applyFieldEditorCaretColor() }
-    func controlTextDidChange(_ notification: Notification) { updateResults() }
+    func controlTextDidChange(_ notification: Notification) {
+        firstLaunchHintText = nil
+        if clipboardPreviewOpen { setClipboardPreviewOpen(false) }
+        updateResults()
+    }
 
     @objc func clearSearch() {
         search.stringValue = ""
@@ -133,9 +173,96 @@ extension Launcher {
 
     func resetFooterHints() {
         statusMessage.isHidden = true
-        for view in hintStack.arrangedSubviews where view !== statusMessage {
-            view.isHidden = false
+        updateFooterForCurrentState()
+        updateClipboardChromeVisibility()
+    }
+
+    func updateFooterForCurrentState() {
+        let row = table.selectedRow
+        let selected = results.indices.contains(row) ? results[row] : nil
+        openTrigger.isEnabled = selected != nil
+
+        if let selected {
+            switch selected {
+            case .application:
+                if activeModifierFlags == .command {
+                    openTrigger.titleText = "Reveal in Finder"
+                    openTrigger.keyText = "⌘↵"
+                } else if activeModifierFlags == .option {
+                    openTrigger.titleText = "Copy Path"
+                    openTrigger.keyText = "⌥↵"
+                } else {
+                    openTrigger.titleText = actionTitle(for: selected)
+                    openTrigger.keyText = "↵"
+                }
+            case .systemSetting:
+                if activeModifierFlags == .option {
+                    openTrigger.titleText = "Copy URL"
+                    openTrigger.keyText = "⌥↵"
+                } else {
+                    openTrigger.titleText = "Open"
+                    openTrigger.keyText = "↵"
+                }
+            case .settings, .clipboardHistory, .clipboardEntry:
+                openTrigger.titleText = actionTitle(for: selected)
+                openTrigger.keyText = "↵"
+            }
+        } else {
+            openTrigger.titleText = showingClipboard ? "Copy" : "Open"
+            openTrigger.keyText = "↵"
         }
+
+        guard statusMessage.isHidden else { return }
+
+        if let hint = firstLaunchHintText, activeModifierFlags.isEmpty, !showingClipboard {
+            firstLaunchKey.text = hint
+            firstLaunchHintGroup.isHidden = false
+            navGroup.isHidden = true
+            closeGroup.isHidden = false
+            closeKey.text = "Esc"
+            closeLabel.stringValue = "Close"
+            return
+        }
+
+        firstLaunchHintGroup.isHidden = true
+        if clipboardPreviewOpen {
+            navGroup.isHidden = false
+            closeGroup.isHidden = false
+            navigateKey.text = "⌘Y"
+            navigateLabel.stringValue = "Close"
+            closeKey.text = "Esc"
+            closeLabel.stringValue = "Back"
+            return
+        }
+
+        if activeModifierFlags == .command {
+            if case let .application(app) = selected {
+                if runningApplication(for: app) != nil {
+                    navGroup.isHidden = false
+                    closeGroup.isHidden = true
+                    navigateKey.text = "⌘Q"
+                    navigateLabel.stringValue = "Quit"
+                    return
+                } else if results.count > 1 {
+                    navGroup.isHidden = false
+                    closeGroup.isHidden = true
+                    navigateKey.text = "⌘1–\(min(results.count, 6))"
+                    navigateLabel.stringValue = "Jump"
+                    return
+                }
+            } else if case .clipboardEntry = selected {
+                navGroup.isHidden = false
+                closeGroup.isHidden = false
+                navigateKey.text = "⌘Y"
+                navigateLabel.stringValue = "Preview"
+                closeKey.text = "⌘⌫"
+                closeLabel.stringValue = "Delete"
+                return
+            }
+        }
+
+        navGroup.isHidden = false
+        closeGroup.isHidden = false
         if showingClipboard {
             navigateKey.text = "⌘⌫"
             navigateLabel.stringValue = "Delete"
@@ -147,7 +274,6 @@ extension Launcher {
             closeKey.text = "Esc"
             closeLabel.stringValue = "Close"
         }
-        updateClipboardChromeVisibility()
     }
 
     func updateResults(preservingSelection: Bool = false) {
@@ -177,7 +303,11 @@ extension Launcher {
         emptyMessage.stringValue = query.isEmpty ? "No apps found" : "No matching apps"
         if showingClipboard { emptyMessage.stringValue = query.isEmpty ? "Clipboard history is empty" : "No matching clips" }
         emptyMessage.isHidden = !results.isEmpty
-        scroll.isHidden = results.isEmpty
+        scroll.isHidden = results.isEmpty || clipboardPreviewOpen
+        clipboardPreview.isHidden = !clipboardPreviewOpen || results.isEmpty
+        if clipboardPreviewOpen, !results.isEmpty {
+            updateClipboardPreviewContent()
+        }
         if results.isEmpty {
             if panel.isVisible, emptyMessage.stringValue != lastAnnouncement {
                 announce(emptyMessage.stringValue)
@@ -188,9 +318,24 @@ extension Launcher {
         // A background refresh must not wipe an error the user is still reading.
         if !preservingSelection { resetFooterHints() }
 
+        updatePanelFrameHeight()
+        if !results.isEmpty {
+            let row = selected.flatMap { selection in
+                results.firstIndex { $0.hasSameIdentity(as: selection) }
+            } ?? 0
+            suppressNextSelectionSlide = true
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            table.scrollRowToVisible(row)
+        }
+        syncSelectionPill(animated: false)
+        updateSelectionAction()
+    }
+
+    func updatePanelFrameHeight() {
         var frame = panel.frame
         let layout = appearance.layout
-        let height = layout.height(resultCount: results.count)
+        let baseHeight = layout.height(resultCount: results.count)
+        let height = clipboardPreviewOpen ? max(baseHeight, layout == .compact ? 260 : 320) : baseHeight
         if frame.height != height || frame.width != layout.width {
             frame.origin.y += frame.height - height
             frame.size = NSSize(width: layout.width, height: height)
@@ -202,16 +347,37 @@ extension Launcher {
             panel.setFrame(frame, display: panel.isVisible)
             if panel.isVisible { panel.invalidateShadow() }
         }
-        if !results.isEmpty {
-            let row = selected.flatMap { selection in
-                results.firstIndex { $0.hasSameIdentity(as: selection) }
-            } ?? 0
-            suppressNextSelectionSlide = true
-            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            table.scrollRowToVisible(row)
+    }
+
+    func updateClipboardPreviewContent() {
+        guard clipboardPreviewOpen,
+              results.indices.contains(table.selectedRow),
+              case let .clipboardEntry(text) = results[table.selectedRow] else { return }
+        clipboardPreview.display(text: text, summary: clipboard.summary(for: text),
+                                 theme: appearance.theme, layout: appearance.layout)
+    }
+
+    func setClipboardPreviewOpen(_ open: Bool) {
+        if open {
+            guard showingClipboard,
+                  results.indices.contains(table.selectedRow),
+                  case let .clipboardEntry(text) = results[table.selectedRow] else { return }
+            clipboardPreviewOpen = true
+            updateClipboardPreviewContent()
+            clipboardPreview.isHidden = false
+            scroll.isHidden = true
+            updatePanelFrameHeight()
+            updateFooterForCurrentState()
+            announce("Previewing clipboard entry, \(clipboard.summary(for: text))")
+        } else {
+            guard clipboardPreviewOpen else { return }
+            clipboardPreviewOpen = false
+            clipboardPreview.isHidden = true
+            scroll.isHidden = results.isEmpty
+            updatePanelFrameHeight()
+            updateFooterForCurrentState()
+            announce("Closed preview")
         }
-        syncSelectionPill(animated: false)
-        updateSelectionAction()
     }
 
     var shouldUseFloatingSelection: Bool {
@@ -240,6 +406,7 @@ extension Launcher {
         let shouldAnimate = !suppressNextSelectionSlide && panel.isVisible
         suppressNextSelectionSlide = false
         syncSelectionPill(animated: shouldAnimate)
+        if clipboardPreviewOpen { updateClipboardPreviewContent() }
         updateSelectionAction()
     }
 
@@ -252,11 +419,7 @@ extension Launcher {
     }
 
     func updateSelectionAction() {
-        let row = table.selectedRow
-        let hasSelection = results.indices.contains(row)
-        let action = hasSelection ? actionTitle(for: results[row]) : (showingClipboard ? "Copy" : "Open")
-        openTrigger.isEnabled = hasSelection
-        openTrigger.titleText = action
+        updateFooterForCurrentState()
     }
 
     func runningApplication(for app: Application) -> NSRunningApplication? {
@@ -295,7 +458,14 @@ extension Launcher {
                 }
             }
             let isRunning = runningApplication(for: app) != nil
-            cell.display(name: result.name, matchedIndices: matched, location: app.location, icon: appIcon,
+            let subtitle: String
+            if !query.isEmpty, let alias = result.matchedAlias(for: query),
+               !app.location.localizedCaseInsensitiveContains(alias) {
+                subtitle = "\(app.location) · \(alias)"
+            } else {
+                subtitle = app.location
+            }
+            cell.display(name: result.name, matchedIndices: matched, location: subtitle, icon: appIcon,
                          tooltip: app.url.path, isRunning: isRunning,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         case let .systemSetting(pane):
@@ -347,6 +517,46 @@ extension Launcher {
             return false
         }
         return true
+    }
+
+    @objc func openSelectionFromTrigger() {
+        if activeModifierFlags == .command {
+            revealSelectionInFinder()
+        } else if activeModifierFlags == .option {
+            copySelectionPath()
+        } else {
+            openSelection()
+        }
+    }
+
+    func revealSelectionInFinder() {
+        guard results.indices.contains(table.selectedRow),
+              case let .application(app) = results[table.selectedRow] else { return }
+        guard app.exists else {
+            applications.removeAll { $0.url == app.url }
+            updateResults()
+            showTransientError("\(app.name) was moved or removed")
+            refreshApplications(force: true)
+            return
+        }
+        dismiss()
+        revealInFinder([app.url])
+    }
+
+    func copySelectionPath() {
+        guard results.indices.contains(table.selectedRow) else { return }
+        let value: String?
+        switch results[table.selectedRow] {
+        case let .application(app): value = app.url.path
+        case let .systemSetting(pane): value = pane.url.absoluteString
+        default: value = nil
+        }
+        guard let value else { return }
+        if copyPathToPasteboard(value) {
+            dismiss()
+        } else {
+            showTransientError("Couldn’t copy path")
+        }
     }
 
     @objc func openSelection() {

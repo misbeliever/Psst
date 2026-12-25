@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 final class GlassCardView: NSView {
     var theme: LauncherTheme = .system { didSet { needsDisplay = true } }
@@ -398,6 +399,7 @@ final class ThemeSegmentedControl: NSSegmentedControl {
 
 final class ThemeSwatchButton: SettingsButton {
     let themeOption: LauncherTheme
+    var onMoveSelection: ((Int) -> Void)?
     var activeTheme: LauncherTheme = .system { didSet { updateCaption(); needsDisplay = true } }
     var isWindowActive = true { didSet { if oldValue != isWindowActive { needsDisplay = true } } }
     var isChosen: Bool {
@@ -418,6 +420,20 @@ final class ThemeSwatchButton: SettingsButton {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, isEnabled, let superview else { return nil }
         return bounds.contains(convert(point, from: superview)) ? self : nil
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            if event.keyCode == UInt16(kVK_LeftArrow) {
+                onMoveSelection?(-1)
+                return
+            }
+            if event.keyCode == UInt16(kVK_RightArrow) {
+                onMoveSelection?(1)
+                return
+            }
+        }
+        super.keyDown(with: event)
     }
 
     override func mouseDown(with event: NSEvent) {

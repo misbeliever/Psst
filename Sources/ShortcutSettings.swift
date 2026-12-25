@@ -38,7 +38,9 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
     private let shortcutKeysStack = NSStackView()
     let recordButton = ThemePushButton(title: "Change…")
-    private let statusDot = RunningDotView()
+    private enum StatusKind { case active, warning, recording }
+    private let statusIcon = NSImageView()
+    private var currentStatusKind: StatusKind = .active
     private let statusMessage = NSTextField(labelWithString: "")
 
     let loginSwitch = ThemeSwitch()
@@ -123,9 +125,17 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
         // 2. Appearance card
         let themeLabel = makePrimaryLabel("Theme")
-        for swatch in swatchButtons {
+        for (index, swatch) in swatchButtons.enumerated() {
             swatch.target = self
             swatch.action = #selector(selectThemeSwatch(_:))
+            swatch.onMoveSelection = { [weak self] delta in
+                guard let self else { return }
+                let count = self.swatchButtons.count
+                let nextIndex = (index + delta + count) % count
+                let next = self.swatchButtons[nextIndex]
+                self.window.makeFirstResponder(next)
+                self.selectThemeSwatch(next)
+            }
         }
         let swatchStack = NSStackView(views: swatchButtons)
         swatchStack.orientation = .horizontal
@@ -137,13 +147,18 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         layoutControl.target = self
         layoutControl.action = #selector(changeAppearance)
         layoutControl.setAccessibilityLabel("Window mode")
+        layoutControl.setAccessibilityTitleUIElement(modeLabel)
         let modeRow = makeCardRow(left: modeLabel, right: layoutControl)
 
         let opacityLabel = makePrimaryLabel("Glass opacity")
-        clearGlyph.image = NSImage(systemSymbolName: "square.dashed", accessibilityDescription: "Clear glass")
+        clearGlyph.image = NSImage(systemSymbolName: "square.dashed", accessibilityDescription: nil)
         clearGlyph.symbolConfiguration = .init(pointSize: 12, weight: .medium)
-        solidGlyph.image = NSImage(systemSymbolName: "square.fill", accessibilityDescription: "Solid surface")
+        clearGlyph.setAccessibilityElement(false)
+        clearGlyph.cell?.setAccessibilityElement(false)
+        solidGlyph.image = NSImage(systemSymbolName: "square.fill", accessibilityDescription: nil)
         solidGlyph.symbolConfiguration = .init(pointSize: 12, weight: .medium)
+        solidGlyph.setAccessibilityElement(false)
+        solidGlyph.cell?.setAccessibilityElement(false)
 
         opacitySlider.cell = opacitySliderCell
         opacitySlider.minValue = LauncherAppearance.minOpacity
@@ -153,6 +168,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         opacitySlider.target = self
         opacitySlider.action = #selector(changeOpacity)
         opacitySlider.setAccessibilityLabel("Glass opacity")
+        opacitySlider.setAccessibilityTitleUIElement(opacityLabel)
         opacitySlider.widthAnchor.constraint(equalToConstant: 146).isActive = true
 
         opacityValueLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
@@ -169,6 +185,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         selectionSlideSwitch.target = self
         selectionSlideSwitch.action = #selector(changeSelectionSlide)
         selectionSlideSwitch.setAccessibilityLabel("Selection slide")
+        selectionSlideSwitch.setAccessibilityTitleUIElement(slideLabel)
         let slideRow = makeCardRow(left: slideLabel, right: selectionSlideSwitch)
 
         populateCard(appearanceCard, rows: [themeRow, modeRow, opacityRow, slideRow])
@@ -179,11 +196,17 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         statusMessage.maximumNumberOfLines = 1
         statusMessage.lineBreakMode = .byTruncatingTail
         statusMessage.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        statusDot.translatesAutoresizingMaskIntoConstraints = false
-        let statusRow = NSStackView(views: [statusDot, statusMessage])
+        statusIcon.symbolConfiguration = .init(pointSize: 11.5, weight: .semibold)
+        statusIcon.setAccessibilityElement(false)
+        statusIcon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            statusIcon.widthAnchor.constraint(equalToConstant: 12),
+            statusIcon.heightAnchor.constraint(equalToConstant: 12)
+        ])
+        let statusRow = NSStackView(views: [statusIcon, statusMessage])
         statusRow.orientation = .horizontal
         statusRow.alignment = .centerY
-        statusRow.spacing = 6
+        statusRow.spacing = 5
 
         let shortcutLeft = NSStackView(views: [shortcutLabel, statusRow])
         shortcutLeft.orientation = .vertical
@@ -198,6 +221,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         recordButton.action = #selector(beginRecording)
         recordButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         recordButton.setAccessibilityLabel("Change global shortcut")
+        recordButton.setAccessibilityTitleUIElement(shortcutLabel)
 
         shortcutKeysStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         let shortcutRight = NSStackView(views: [shortcutKeysStack, recordButton])
@@ -217,6 +241,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         loginSwitch.target = self
         loginSwitch.action = #selector(changeOpenAtLogin)
         loginSwitch.setAccessibilityLabel("Open at login")
+        loginSwitch.setAccessibilityTitleUIElement(loginLabel)
         let loginRow = makeCardRow(left: loginTextStack, right: loginSwitch)
 
         populateCard(shortcutsCard, rows: [shortcutRow, loginRow])
@@ -236,6 +261,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         clipboardSwitch.target = self
         clipboardSwitch.action = #selector(changeClipboard)
         clipboardSwitch.setAccessibilityLabel("Save clipboard history")
+        clipboardSwitch.setAccessibilityTitleUIElement(clipboardLabel)
 
         let clipboardControls = NSStackView(views: [clearClipboardButton, clipboardSwitch])
         clipboardControls.orientation = .horizontal
@@ -369,6 +395,10 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     }
 
     func redraw() { applyTheme(currentAppearance) }
+
+    func setWindowOrigin(_ origin: NSPoint) {
+        window.setFrameOrigin(origin)
+    }
 
     private func setControlsActive(_ active: Bool) {
         for swatch in swatchButtons { swatch.isWindowActive = active }
@@ -518,7 +548,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         statusMessage.textColor = palette.subtext
         loginInfo.textColor = palette.subtext
         clipboardInfo.textColor = palette.subtext
-        statusDot.color = isRegistered ? palette.green : .systemOrange
+        applyStatusIcon(currentStatusKind)
         rebuildShortcutKeycaps()
     }
 
@@ -536,8 +566,24 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         }
     }
 
-    private func setStatus(_ text: String, dotColor: NSColor, tooltip: String? = nil) {
-        statusDot.color = dotColor
+    private func applyStatusIcon(_ kind: StatusKind) {
+        currentStatusKind = kind
+        let palette = currentAppearance.theme.palette
+        switch kind {
+        case .active:
+            statusIcon.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)
+            statusIcon.contentTintColor = palette.green
+        case .warning:
+            statusIcon.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+            statusIcon.contentTintColor = .systemOrange
+        case .recording:
+            statusIcon.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: nil)
+            statusIcon.contentTintColor = palette.accent
+        }
+    }
+
+    private func setStatus(_ text: String, kind: StatusKind, tooltip: String? = nil) {
+        applyStatusIcon(kind)
         statusMessage.stringValue = text
         statusMessage.toolTip = tooltip ?? text
     }
@@ -551,7 +597,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         recordButton.isAccent = true
         recordButton.setAccessibilityLabel("Cancel shortcut recording")
         setStatus("Press a shortcut (Esc to cancel)",
-                  dotColor: currentAppearance.theme.palette.accent,
+                  kind: .recording,
                   tooltip: "Press any shortcut (e.g. ⌃Space, ⌘Space). Esc to cancel.")
         announce("Press any shortcut, or Escape to cancel.")
         symbolicHotKeyToken = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
@@ -563,11 +609,11 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
             } else if let candidate = LauncherShortcut(event: event) {
                 if candidate.isReservedSystemCommand {
                     let msg = "Reserved for macOS commands. Try another."
-                    self.setStatus(msg, dotColor: .systemOrange)
+                    self.setStatus(msg, kind: .warning)
                     self.announce(msg)
                 } else if self.clipboard.isEnabled, candidate.conflicts(with: .clipboard) {
                     let msg = "Used by Clipboard History. Try another."
-                    self.setStatus(msg, dotColor: .systemOrange)
+                    self.setStatus(msg, kind: .warning)
                     self.announce(msg)
                 } else {
                     if let token = self.symbolicHotKeyToken {
@@ -582,13 +628,13 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
                     } else {
                         self.symbolicHotKeyToken = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
                         let msg = "That shortcut is unavailable. Try another."
-                        self.setStatus(msg, dotColor: .systemOrange)
+                        self.setStatus(msg, kind: .warning)
                         self.announce(msg)
                     }
                 }
             } else {
                 let msg = "Include Control, Option, or Command."
-                self.setStatus(msg, dotColor: .systemOrange)
+                self.setStatus(msg, kind: .warning)
                 self.announce(msg)
             }
             return nil
@@ -630,7 +676,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private func showCurrentShortcut() {
         rebuildShortcutKeycaps()
         setStatus(isRegistered ? "Active across all apps" : "Shortcut unavailable. Choose another.",
-                  dotColor: isRegistered ? currentAppearance.theme.palette.green : .systemOrange)
+                  kind: isRegistered ? .active : .warning)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

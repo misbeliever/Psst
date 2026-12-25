@@ -106,19 +106,39 @@ enum LauncherResult: Equatable {
     }
 
     func matchedAlias(for query: String) -> String? {
-        guard case let .systemSetting(pane) = self, let compiled = CompiledQuery(query) else { return nil }
-        let nameRank = Self.rank(indexed: IndexedText(pane.name), query: compiled)
-        var best: (alias: String, rank: Int)?
-        for alias in pane.aliases {
-            guard let rawRank = Self.rank(indexed: IndexedText(alias), query: compiled), rawRank <= 2 else { continue }
-            let mapped = rawRank == 0 ? 1 : 4
-            if best == nil || mapped < best!.rank {
-                best = (alias, mapped)
+        guard let compiled = CompiledQuery(query) else { return nil }
+        switch self {
+        case let .systemSetting(pane):
+            let nameRank = Self.rank(indexed: IndexedText(pane.name), query: compiled)
+            var best: (alias: String, rank: Int)?
+            for alias in pane.aliases {
+                guard let rawRank = Self.rank(indexed: IndexedText(alias), query: compiled), rawRank <= 3 else { continue }
+                let mapped = rawRank == 0 ? 1 : 4
+                if best == nil || mapped < best!.rank {
+                    best = (alias, mapped)
+                }
             }
+            guard let best else { return nil }
+            if let nameRank, nameRank <= best.rank { return nil }
+            return best.alias
+        case let .application(app):
+            let nameRank = app.name.utf8.count >= compiled.compactASCII.count
+                ? Self.rank(indexed: app.indexedName, query: compiled)
+                : nil
+            var best: (alias: String, rank: Int)?
+            for (alias, indexed) in zip(app.alternateNames, app.indexedAlternates) {
+                guard let rawRank = Self.rank(indexed: indexed, query: compiled), rawRank <= 3 else { continue }
+                let mapped = rawRank == 0 ? 1 : 4
+                if best == nil || mapped < best!.rank {
+                    best = (alias, mapped)
+                }
+            }
+            guard let best else { return nil }
+            if let nameRank, nameRank <= best.rank { return nil }
+            return best.alias
+        default:
+            return nil
         }
-        guard let best else { return nil }
-        if let nameRank, nameRank <= best.rank { return nil }
-        return best.alias
     }
 
     static func clipboardPreview(for text: String, query: String = "") -> String {
@@ -274,7 +294,7 @@ enum LauncherResult: Equatable {
             ? rank(indexed: app.indexedName, query: query)
             : nil
         for alt in app.indexedAlternates {
-            guard let rawRank = rank(indexed: alt, query: query), rawRank <= 2 else { continue }
+            guard let rawRank = rank(indexed: alt, query: query), rawRank <= 3 else { continue }
             let mapped = rawRank == 0 ? 1 : 4
             best = min(best ?? mapped, mapped)
         }
@@ -284,7 +304,7 @@ enum LauncherResult: Equatable {
     private static func rank(pane: IndexedPane, query: CompiledQuery) -> Int? {
         var best = rank(indexed: pane.name, query: query)
         for alias in pane.aliases {
-            guard let rawRank = rank(indexed: alias, query: query), rawRank <= 2 else { continue }
+            guard let rawRank = rank(indexed: alias, query: query), rawRank <= 3 else { continue }
             let mapped = rawRank == 0 ? 1 : 4
             best = min(best ?? mapped, mapped)
         }

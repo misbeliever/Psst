@@ -193,13 +193,32 @@ final class KeycapView: NSView {
 
 /// A custom-drawn button. A plain NSControl is invisible to VoiceOver.
 class LauncherButton: NSControl {
+    override var acceptsFirstResponder: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
+    override var focusRingMaskBounds: NSRect { bounds }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
+        focusRingType = .exterior
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.characters == " ",
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        if !event.isARepeat, isEnabled, let action {
+            sendAction(action, to: target)
+        }
+    }
 
     override func isAccessibilityEnabled() -> Bool { isEnabled }
     // The button speaks for the labels and keycaps inside it.
@@ -362,6 +381,10 @@ final class FooterActionButton: LauncherButton {
         get { actionLabel.stringValue }
         set { actionLabel.stringValue = newValue; setAccessibilityLabel(newValue) }
     }
+    var keyText: String {
+        get { returnKey.text }
+        set { returnKey.text = newValue }
+    }
     var isCompact = false { didSet { updateStyle() } }
 
     override var isEnabled: Bool {
@@ -478,5 +501,143 @@ final class SelectionPillView: NSView {
         let layout: LauncherLayout = bounds.height < 36 ? .compact : .expanded
         theme.drawSelection(in: bounds.insetBy(dx: 0.5, dy: 0.5), radius: layout.selectionRadius,
                             appearance: effectiveAppearance)
+    }
+}
+
+final class ClipboardPreviewView: NSView {
+    private let headerLabel = NSTextField(labelWithString: "")
+    private let summaryLabel = NSTextField(labelWithString: "")
+    private let divider = HairlineView()
+    private let scrollView = NSScrollView()
+    let textView = NSTextView()
+    private var theme: LauncherTheme = .system
+    private var cornerRadius: CGFloat = LauncherLayout.expanded.selectionRadius
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        setAccessibilityElement(false)
+
+        headerLabel.translatesAutoresizingMaskIntoConstraints = false
+        summaryLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        summaryLabel.alignment = .right
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        divider.translatesAutoresizingMaskIntoConstraints = false
+
+        let headerBar = NSView()
+        headerBar.translatesAutoresizingMaskIntoConstraints = false
+        headerBar.addSubview(headerLabel)
+        headerBar.addSubview(summaryLabel)
+
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.drawsBackground = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainerInset = NSSize(width: 12, height: 10)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.setAccessibilityLabel("Clipboard entry preview")
+
+        scrollView.documentView = textView
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(headerBar)
+        addSubview(divider)
+        addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            headerBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            headerBar.topAnchor.constraint(equalTo: topAnchor),
+            headerBar.heightAnchor.constraint(equalToConstant: 30),
+
+            headerLabel.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 12),
+            headerLabel.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            summaryLabel.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -12),
+            summaryLabel.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            summaryLabel.leadingAnchor.constraint(greaterThanOrEqualTo: headerLabel.trailingAnchor, constant: 12),
+
+            divider.leadingAnchor.constraint(equalTo: leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: trailingAnchor),
+            divider.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
+
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: divider.bottomAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+        isHidden = true
+        applySurfaceStyle()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applySurfaceStyle()
+    }
+
+    func display(text: String, summary: String, theme: LauncherTheme, layout: LauncherLayout) {
+        self.theme = theme
+        cornerRadius = layout.selectionRadius
+        let palette = theme.palette
+
+        headerLabel.attributedStringValue = NSAttributedString(
+            string: "CLIPBOARD PREVIEW",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
+                .foregroundColor: palette.muted,
+                .kern: 0.8
+            ]
+        )
+        summaryLabel.stringValue = summary
+        summaryLabel.textColor = palette.subtext
+        divider.theme = theme
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        let font = NSFont.systemFont(ofSize: layout == .compact ? 12 : 12.5, weight: .regular)
+        let attributed = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: font,
+                .foregroundColor: palette.text,
+                .paragraphStyle: paragraph
+            ]
+        )
+        textView.textStorage?.setAttributedString(attributed)
+        textView.scroll(.zero)
+        applySurfaceStyle()
+    }
+
+    private func applySurfaceStyle() {
+        guard let layer else { return }
+        let palette = theme.palette
+        let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let contrast = DisplayOptions.increaseContrast()
+        let solid = DisplayOptions.reduceTransparency() || contrast
+
+        layer.cornerCurve = .continuous
+        layer.cornerRadius = cornerRadius
+        layer.borderWidth = contrast ? 1.25 : 1.0
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let fill = isLight
+                ? palette.surface0.withAlphaComponent(solid ? 0.92 : 0.45)
+                : NSColor.white.withAlphaComponent(solid ? 0.09 : 0.055)
+            let border = isLight
+                ? palette.border.withAlphaComponent(contrast ? 0.72 : 0.36)
+                : NSColor.white.withAlphaComponent(contrast ? 0.36 : 0.13)
+            layer.backgroundColor = fill.cgColor
+            layer.borderColor = border.cgColor
+        }
     }
 }

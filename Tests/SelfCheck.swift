@@ -619,6 +619,191 @@ private func checkVoiceOver() {
     }
 }
 
+private func checkPillarsFeatures() {
+    _ = NSApplication.shared
+
+    // 1. Multi-word alternate name ranking & matchedAlias for apps
+    let sysSettings = Application(
+        name: "System Settings",
+        url: URL(fileURLWithPath: "/System/Applications/System Settings.app"),
+        alternateNames: ["System Preferences", "Preferences", "Settings"]
+    )
+    let calendar = Application(
+        name: "Calendar",
+        url: URL(fileURLWithPath: "/System/Applications/Calendar.app"),
+        alternateNames: ["iCal"]
+    )
+    let sysPrefResults = LauncherResult.search("sys pref", applications: [sysSettings, calendar])
+    precondition(sysPrefResults.first == .application(sysSettings), "\"sys pref\" must match System Settings")
+    precondition(sysPrefResults.first?.matchedAlias(for: "sys pref") == "System Preferences")
+    let icalResults = LauncherResult.search("ical", applications: [sysSettings, calendar])
+    precondition(icalResults.first == .application(calendar), "\"ical\" must match Calendar")
+    precondition(icalResults.first?.matchedAlias(for: "ical") == "iCal")
+    let calResults = LauncherResult.search("cal", applications: [calendar])
+    precondition(calResults.first?.matchedAlias(for: "cal") == nil, "Primary name match must not show alternate alias")
+
+    // 2. Modifier footer transitions + ⌘↵ Reveal in Finder + ⌥↵ Copy Path
+    let launcher = Launcher()
+    launcher.configurePanel()
+    let finderURL = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+    let finder = Application(name: "Finder", url: finderURL)
+    launcher.applications = [finder, sysSettings]
+    launcher.updateResults()
+    precondition(launcher.results.first == .application(finder))
+
+    let cmdFlags = NSEvent.modifierFlagsEvent(modifierFlags: .command, windowNumber: launcher.panel.windowNumber)
+    if let cmdFlags { launcher.handleFlagsChanged(cmdFlags) }
+    launcher.activeModifierFlags = .command
+    launcher.updateFooterForCurrentState()
+    precondition(launcher.openTrigger.titleText == "Reveal in Finder" && launcher.openTrigger.keyText == "⌘↵")
+
+    launcher.activeModifierFlags = .option
+    launcher.updateFooterForCurrentState()
+    precondition(launcher.openTrigger.titleText == "Copy Path" && launcher.openTrigger.keyText == "⌥↵")
+
+    launcher.activeModifierFlags = []
+    launcher.updateFooterForCurrentState()
+    precondition(launcher.openTrigger.keyText == "↵" && launcher.navigateKey.text == "↑↓")
+
+    var revealedURLs: [URL] = []
+    launcher.revealInFinder = { revealedURLs = $0 }
+    let cmdReturn = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+        windowNumber: launcher.panel.windowNumber, context: nil, characters: "\r",
+        charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: UInt16(kVK_Return)
+    )!
+    precondition(launcher.handlePanelKey(cmdReturn))
+    precondition(revealedURLs == [finderURL], "⌘↵ must reveal selected application in Finder")
+
+    var copiedValues: [String] = []
+    launcher.copyPathToPasteboard = { copiedValues.append($0); return true }
+    let optReturn = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .option, timestamp: 0,
+        windowNumber: launcher.panel.windowNumber, context: nil, characters: "\r",
+        charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: UInt16(kVK_Return)
+    )!
+    precondition(launcher.handlePanelKey(optReturn))
+    precondition(copiedValues == [finderURL.path], "⌥↵ must copy selected application path")
+
+    // Pane URL copy via ⌥↵
+    launcher.search.stringValue = "displays"
+    launcher.updateResults()
+    if case let .systemSetting(pane) = launcher.results.first {
+        copiedValues.removeAll()
+        launcher.activeModifierFlags = .option
+        launcher.updateFooterForCurrentState()
+        precondition(launcher.openTrigger.titleText == "Copy URL" && launcher.openTrigger.keyText == "⌥↵")
+        precondition(launcher.handlePanelKey(optReturn))
+        precondition(copiedValues == [pane.url.absoluteString], "⌥↵ must copy System Settings URL")
+    } else {
+        preconditionFailure("Expected Displays pane to match \"displays\"")
+    }
+
+    // 3. Inline clipboard preview (⌘Y, empty-search Space, Esc closes preview only, non-empty search Space ignored)
+    launcher.setClipboardMode(true)
+    launcher.results = [
+        .clipboardEntry("First line\nSecond line\nThird line"),
+        .clipboardEntry("Another clip")
+    ]
+    launcher.renderedQuery = ""
+    launcher.renderedClipboardMode = true
+    launcher.needsTableReload = false
+    launcher.table.reloadData()
+    launcher.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    launcher.updateFooterForCurrentState()
+
+    let cmdY = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+        windowNumber: launcher.panel.windowNumber, context: nil, characters: "y",
+        charactersIgnoringModifiers: "y", isARepeat: false, keyCode: UInt16(kVK_ANSI_Y)
+    )!
+    precondition(launcher.handlePanelKey(cmdY) && launcher.clipboardPreviewOpen && !launcher.clipboardPreview.isHidden)
+    precondition(launcher.clipboardPreview.textView.string == "First line\nSecond line\nThird line")
+
+    launcher.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    precondition(launcher.clipboardPreview.textView.string == "Another clip", "Preview must follow table selection")
+
+    let esc = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: launcher.panel.windowNumber, context: nil, characters: "\u{1b}",
+        charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: UInt16(kVK_Escape)
+    )!
+    precondition(launcher.handlePanelKey(esc))
+    precondition(!launcher.clipboardPreviewOpen && launcher.showingClipboard, "Esc must close preview without leaving clipboard mode")
+
+    let space = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: launcher.panel.windowNumber, context: nil, characters: " ",
+        charactersIgnoringModifiers: " ", isARepeat: false, keyCode: UInt16(kVK_Space)
+    )!
+    precondition(launcher.handlePanelKey(space) && launcher.clipboardPreviewOpen, "Space on empty search must open preview")
+    launcher.setClipboardPreviewOpen(false)
+    launcher.search.stringValue = "abc"
+    precondition(!launcher.handlePanelKey(space) && !launcher.clipboardPreviewOpen, "Space with active query must type into search")
+
+    // 4. First-launch flag & clearTopLeft round-trip
+    let suite = "psst.pillars.test.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    precondition(!PreferencesStore.hasShownFirstLaunch(in: defaults))
+    PreferencesStore.markFirstLaunchShown(in: defaults)
+    precondition(PreferencesStore.hasShownFirstLaunch(in: defaults))
+    PreferencesStore.saveTopLeft(NSPoint(x: 120, y: 640), to: defaults)
+    precondition(PreferencesStore.loadTopLeft(from: defaults) == NSPoint(x: 120, y: 640))
+    PreferencesStore.clearTopLeft(in: defaults)
+    precondition(PreferencesStore.loadTopLeft(from: defaults) == nil)
+
+    // 5. Accessibility polish checks: decorative hints hidden, swatch arrow nav, Space key on LauncherButton
+    let swatch = ThemeSwatchButton(theme: .mocha)
+    var moveDelta = 0
+    swatch.onMoveSelection = { moveDelta = $0 }
+    let rightArrow = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: 0, context: nil, characters: "",
+        charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_RightArrow)
+    )!
+    let leftArrow = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: 0, context: nil, characters: "",
+        charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_LeftArrow)
+    )!
+    swatch.keyDown(with: rightArrow)
+    precondition(moveDelta == 1, "Right arrow on swatch must advance selection")
+    swatch.keyDown(with: leftArrow)
+    precondition(moveDelta == -1, "Left arrow on swatch must move selection backward")
+
+    let probe = SettingsActionProbe()
+    let fkaButton = ActionPillButton(title: "Test")
+    fkaButton.target = probe
+    fkaButton.action = #selector(SettingsActionProbe.activate(_:))
+    fkaButton.keyDown(with: space)
+    precondition(probe.count == 1, "Space key must activate LauncherButton")
+
+    // Verify LauncherResultCell hides decorative return/shortcut hints from VoiceOver
+    let cell = LauncherResultCell(frame: NSRect(x: 0, y: 0, width: 560, height: 48))
+    cell.display(name: "Mail", matchedIndices: [], location: "Applications", icon: nil, tooltip: nil,
+                 isRunning: false, shortcutNumber: 2, isSelected: true,
+                 appearance: LauncherAppearance(theme: .mocha, layout: .expanded))
+    func allAccessibleValues(_ element: Any) -> [String] {
+        guard let el = element as? NSAccessibilityProtocol else { return [] }
+        let label = el.isAccessibilityElement() ? (el.accessibilityValue() as? String) : nil
+        return [label].compactMap { $0 } + (el.accessibilityChildren() ?? []).flatMap(allAccessibleValues)
+    }
+    let spokenValues = allAccessibleValues(cell)
+    precondition(!spokenValues.contains("↵") && !spokenValues.contains("⌘2"),
+                 "Decorative return/shortcut hints must be hidden from VoiceOver")
+}
+
+private extension NSEvent {
+    static func modifierFlagsEvent(modifierFlags: ModifierFlags, windowNumber: Int) -> NSEvent? {
+        NSEvent.keyEvent(
+            with: .flagsChanged, location: .zero, modifierFlags: modifierFlags, timestamp: 0,
+            windowNumber: windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+            isARepeat: false, keyCode: UInt16(kVK_Command)
+        )
+    }
+}
+
 private func checkDisplayOptionChanges() {
     _ = NSApplication.shared
     let launcher = Launcher()
@@ -1153,6 +1338,7 @@ enum PsstChecks {
             checkSystemThemeColors()
             checkReadability()
             checkVoiceOver()
+            checkPillarsFeatures()
             checkDisplayOptionChanges()
             print("Search, discovery, launching, history, shortcut, appearance, window position, and refresh selection checks passed")
         }

@@ -19,6 +19,7 @@ final class ClipboardHistory {
     private let defaults: UserDefaults
     private let storageURL: URL?
     private let pasteboard: () -> NSPasteboard
+    private let persistenceQueue = DispatchQueue(label: "com.psst.clipboard.io", qos: .utility)
     private var lastChange = 0
     private var timer: Timer?
     private var sleepPaused = false
@@ -187,8 +188,16 @@ final class ClipboardHistory {
         entries.removeAll()
         summaryCache.removeAll()
         defaults.removeObject(forKey: Self.entriesKey)
-        if let storageURL { try? FileManager.default.removeItem(at: storageURL) }
+        if let storageURL {
+            persistenceQueue.sync {
+                try? FileManager.default.removeItem(at: storageURL)
+            }
+        }
         didChange?()
+    }
+
+    func flushPersistence() {
+        persistenceQueue.sync {}
     }
 
     func summary(for text: String) -> String {
@@ -208,39 +217,51 @@ final class ClipboardHistory {
     @discardableResult
     private func persistEntries() -> Bool {
         if let storageURL {
-            let manager = FileManager.default
-            let folder = storageURL.deletingLastPathComponent()
-            let tmp = folder.appendingPathComponent(".\(storageURL.lastPathComponent).\(UUID().uuidString).tmp")
-            do {
-                try manager.createDirectory(at: folder, withIntermediateDirectories: true,
-                                            attributes: [.posixPermissions: 0o700])
-                let data = try JSONEncoder().encode(entries)
-                guard manager.createFile(atPath: tmp.path, contents: data,
-                                         attributes: [.posixPermissions: 0o600]) else {
-                    return false
-                }
-                var tmpURL = tmp
-                var values = URLResourceValues()
-                values.isExcludedFromBackup = true
-                try? tmpURL.setResourceValues(values)
-                if manager.fileExists(atPath: storageURL.path) {
-                    _ = try manager.replaceItemAt(storageURL, withItemAt: tmp)
-                } else {
-                    try manager.moveItem(at: tmp, to: storageURL)
-                }
-                return true
-            } catch {
-                try? manager.removeItem(at: tmp)
-                return false
-            }
+            return Self.writeEntries(entries, to: storageURL)
         } else {
             defaults.set(entries, forKey: Self.entriesKey)
             return true
         }
     }
 
+    @discardableResult
+    private static func writeEntries(_ entries: [String], to storageURL: URL) -> Bool {
+        let manager = FileManager.default
+        let folder = storageURL.deletingLastPathComponent()
+        let tmp = folder.appendingPathComponent(".\(storageURL.lastPathComponent).\(UUID().uuidString).tmp")
+        do {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+            let data = try JSONEncoder().encode(entries)
+            guard manager.createFile(atPath: tmp.path, contents: data,
+                                     attributes: [.posixPermissions: 0o600]) else {
+                return false
+            }
+            var tmpURL = tmp
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? tmpURL.setResourceValues(values)
+            if manager.fileExists(atPath: storageURL.path) {
+                _ = try manager.replaceItemAt(storageURL, withItemAt: tmp)
+            } else {
+                try manager.moveItem(at: tmp, to: storageURL)
+            }
+            return true
+        } catch {
+            try? manager.removeItem(at: tmp)
+            return false
+        }
+    }
+
     private func save() {
-        persistEntries()
+        if let storageURL {
+            let snapshot = entries
+            persistenceQueue.async {
+                _ = Self.writeEntries(snapshot, to: storageURL)
+            }
+        } else {
+            defaults.set(entries, forKey: Self.entriesKey)
+        }
         didChange?()
     }
 }

@@ -1,4 +1,79 @@
 import AppKit
+import CoreServices
+
+final class ApplicationFolderWatcher {
+    private var stream: FSEventStreamRef?
+    private let queue = DispatchQueue(label: "com.psst.fsevents", qos: .utility)
+    private var debounceWork: DispatchWorkItem?
+    private let onChange: () -> Void
+
+    var isWatching: Bool { stream != nil }
+
+    init(paths: [String], onChange: @escaping () -> Void) {
+        self.onChange = onChange
+        let existingPaths = paths.filter { FileManager.default.fileExists(atPath: $0) }
+        guard !existingPaths.isEmpty else { return }
+
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: nil,
+            release: nil,
+            copyDescription: nil
+        )
+        let flags = FSEventStreamCreateFlags(
+            kFSEventStreamCreateFlagUseCFTypes
+                | kFSEventStreamCreateFlagNoDefer
+                | kFSEventStreamCreateFlagIgnoreSelf
+        )
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            let watcher = Unmanaged<ApplicationFolderWatcher>.fromOpaque(info).takeUnretainedValue()
+            watcher.scheduleChange()
+        }
+        guard let stream = FSEventStreamCreate(
+            kCFAllocatorDefault,
+            callback,
+            &context,
+            existingPaths as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            0.5,
+            flags
+        ) else { return }
+
+        FSEventStreamSetDispatchQueue(stream, queue)
+        if FSEventStreamStart(stream) {
+            self.stream = stream
+        } else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
+    }
+
+    private func scheduleChange() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.debounceWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.onChange() }
+            self.debounceWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        }
+    }
+
+    func stop() {
+        debounceWork?.cancel()
+        debounceWork = nil
+        guard let stream else { return }
+        self.stream = nil
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+    }
+
+    deinit {
+        stop()
+    }
+}
 
 struct Application: Equatable {
     let name: String

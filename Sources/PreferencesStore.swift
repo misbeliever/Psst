@@ -10,6 +10,8 @@ enum PreferencesStore {
     static let shortcutKey = "launcherShortcut"
     static let historyKey = "launcherHistory"
     static let positionKey = "launcherTopLeft"
+    static let firstLaunchKey = "hasShownFirstLaunch"
+    private static let ioQueue = DispatchQueue(label: "com.psst.preferences.io", qos: .utility)
 
     static func loadShortcut(from defaults: UserDefaults = .psst) -> LauncherShortcut {
         defaults.data(forKey: shortcutKey)
@@ -29,8 +31,27 @@ enum PreferencesStore {
     }
 
     static func saveHistory(_ history: LauncherHistory, to defaults: UserDefaults = .psst) {
-        guard let data = try? JSONEncoder().encode(history) else { return }
-        defaults.set(data, forKey: historyKey)
+        if defaults === UserDefaults.psst {
+            ioQueue.async {
+                guard let data = try? JSONEncoder().encode(history) else { return }
+                defaults.set(data, forKey: historyKey)
+            }
+        } else {
+            guard let data = try? JSONEncoder().encode(history) else { return }
+            defaults.set(data, forKey: historyKey)
+        }
+    }
+
+    static func flush() {
+        ioQueue.sync {}
+    }
+
+    static func hasShownFirstLaunch(in defaults: UserDefaults = .psst) -> Bool {
+        defaults.bool(forKey: firstLaunchKey)
+    }
+
+    static func markFirstLaunchShown(in defaults: UserDefaults = .psst) {
+        defaults.set(true, forKey: firstLaunchKey)
     }
 
     static func loadTopLeft(from defaults: UserDefaults = .psst) -> NSPoint? {
@@ -41,5 +62,9 @@ enum PreferencesStore {
 
     static func saveTopLeft(_ origin: NSPoint, to defaults: UserDefaults = .psst) {
         defaults.set([Double(origin.x), Double(origin.y)], forKey: positionKey)
+    }
+
+    static func clearTopLeft(in defaults: UserDefaults = .psst) {
+        defaults.removeObject(forKey: positionKey)
     }
 }

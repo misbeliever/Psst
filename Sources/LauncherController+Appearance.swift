@@ -3,7 +3,9 @@ import AppKit
 extension Launcher {
     func configurePanel() {
         panel.handleKey = { [weak self] event in self?.handlePanelKey(event) ?? false }
+        panel.handleFlagsChanged = { [weak self] event in self?.handleFlagsChanged(event) }
         panel.onCloseRequest = { [weak self] in self?.dismiss() }
+        panel.autorecalculatesKeyViewLoop = true
         panel.title = "Psst"
         panel.isReleasedWhenClosed = false
         panel.level = .statusBar
@@ -136,45 +138,63 @@ extension Launcher {
 
         emptyMessage.translatesAutoresizingMaskIntoConstraints = false
         emptyMessage.font = .systemFont(ofSize: 13, weight: .medium)
+        clipboardPreview.translatesAutoresizingMaskIntoConstraints = false
         resultArea.translatesAutoresizingMaskIntoConstraints = false
         resultArea.addSubview(scroll)
+        resultArea.addSubview(clipboardPreview)
         resultArea.addSubview(emptyMessage)
         NSLayoutConstraint.activate([
             scrollLeading,
             scrollTrailing,
             scrollTop,
             scrollBottom,
+            clipboardPreview.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            clipboardPreview.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            clipboardPreview.topAnchor.constraint(equalTo: scroll.topAnchor),
+            clipboardPreview.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             emptyMessage.centerXAnchor.constraint(equalTo: resultArea.centerXAnchor),
             emptyMessage.centerYAnchor.constraint(equalTo: resultArea.centerYAnchor)
         ])
 
         // Sculpted footer bar with tactile keycaps
-        for label in [navigateLabel, closeLabel, statusMessage] {
+        for label in [navigateLabel, closeLabel, firstLaunchPrefix, firstLaunchSuffix, statusMessage] {
             label.font = .systemFont(ofSize: 11, weight: .medium)
             label.lineBreakMode = .byTruncatingTail
         }
         statusMessage.isHidden = true
+        firstLaunchKey.isAccent = true
 
-        let navGroup = NSStackView(views: [navigateKey, navigateLabel])
         navGroup.orientation = .horizontal
         navGroup.alignment = .centerY
         navGroup.spacing = 6
+        navGroup.addArrangedSubview(navigateKey)
+        navGroup.addArrangedSubview(navigateLabel)
 
-        let closeGroup = NSStackView(views: [closeKey, closeLabel])
+        firstLaunchHintGroup.orientation = .horizontal
+        firstLaunchHintGroup.alignment = .centerY
+        firstLaunchHintGroup.spacing = 5
+        firstLaunchHintGroup.addArrangedSubview(firstLaunchPrefix)
+        firstLaunchHintGroup.addArrangedSubview(firstLaunchKey)
+        firstLaunchHintGroup.addArrangedSubview(firstLaunchSuffix)
+        firstLaunchHintGroup.isHidden = true
+
         closeGroup.orientation = .horizontal
         closeGroup.alignment = .centerY
         closeGroup.spacing = 6
+        closeGroup.addArrangedSubview(closeKey)
+        closeGroup.addArrangedSubview(closeLabel)
 
         hintStack.orientation = .horizontal
         hintStack.alignment = .centerY
         hintStack.spacing = 14
+        hintStack.addArrangedSubview(firstLaunchHintGroup)
         hintStack.addArrangedSubview(navGroup)
         hintStack.addArrangedSubview(closeGroup)
         hintStack.addArrangedSubview(statusMessage)
         hintStack.translatesAutoresizingMaskIntoConstraints = false
 
         openTrigger.target = self
-        openTrigger.action = #selector(openSelection)
+        openTrigger.action = #selector(openSelectionFromTrigger)
         openTrigger.translatesAutoresizingMaskIntoConstraints = false
 
         footer.translatesAutoresizingMaskIntoConstraints = false
@@ -279,12 +299,21 @@ extension Launcher {
         let sFrame = settings.windowFrame
         let size = panel.frame.size
         let gap: CGFloat = 18
-        var x = sFrame.minX - size.width - gap
-        if x < area.minX + 12 {
-            x = min(area.maxX - size.width - 12, sFrame.maxX + gap)
-        }
-        x = max(area.minX + 12, x)
         let y = max(area.minY + 12, min(sFrame.maxY - size.height, area.maxY - size.height - 12))
+        let leftX = sFrame.minX - size.width - gap
+        let rightX = sFrame.maxX + gap
+        let x: CGFloat
+        if leftX >= area.minX + 12 {
+            x = leftX
+        } else if rightX + size.width <= area.maxX - 12 {
+            x = rightX
+        } else if area.width >= size.width + gap + sFrame.width + 24 {
+            let pairLeft = floor(area.midX - (size.width + gap + sFrame.width) / 2)
+            x = pairLeft
+            settings.setWindowOrigin(NSPoint(x: pairLeft + size.width + gap, y: sFrame.minY))
+        } else {
+            x = max(area.minX + 12, min(area.maxX - size.width - 12, rightX))
+        }
         panel.lastDragOrigin = nil
         panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
@@ -347,10 +376,10 @@ extension Launcher {
 
         emptyMessage.textColor = palette.subtext
         statusMessage.textColor = palette.subtext
-        for label in [navigateLabel, closeLabel] {
+        for label in [navigateLabel, closeLabel, firstLaunchPrefix, firstLaunchSuffix] {
             label.textColor = palette.subtext
         }
-        for keycap in [navigateKey, closeKey] {
+        for keycap in [navigateKey, closeKey, firstLaunchKey] {
             keycap.theme = theme
         }
         openTrigger.theme = theme
@@ -358,6 +387,7 @@ extension Launcher {
         selectionPill.theme = theme
         table.rowHeight = layout.rowHeight
 
+        if clipboardPreviewOpen { updateClipboardPreviewContent() }
         updateSectionHeaderText()
         updateClipboardChromeVisibility()
     }

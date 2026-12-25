@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.7
+
+- Multi-word queries now match alternate app names and System Settings aliases (such as `sys pref` for **System Settings**), and matched alternate names appear in app row subtitles.
+- Holding a modifier reveals contextual footer actions while keeping the default view calm: **⌘** shows **⌘Q Quit** (or **⌘1–6 Jump**) and **⌘↵ Reveal in Finder**; **⌥** shows **⌥↵ Copy Path** (or **Copy URL** for System Settings panes).
+- Added **⌘↵** to reveal the selected app in Finder and **⌥↵** to copy its path (or a System Settings pane URL).
+- Added an inline, scrollable Clipboard History preview opened with **⌘Y** or **Space** (when the search field is empty); **Esc** closes the preview without leaving Clipboard History, and arrow keys update it live.
+- Replaced single-level folder monitors with recursive `FSEvents` watching so nested app installs and removals update without 30-second periodic rescans, and moved clipboard history and launcher history writes off the main thread.
+- On first launch, Psst opens quietly once with a subtle **Press [shortcut] anytime** hint, shows the active global shortcut in the menu bar (**Open Psst (…)**), and adds **Reset Window Position** to return to cursor-display centering.
+- Accessibility and craft polish: Full Keyboard Access Tab/Space/focus-ring support on launcher buttons, decorative hint and glyph cells hidden from VoiceOver, `accessibilityTitleUIElement` links and **←**/**→** swatch navigation in Settings, non-color-only semantic status icons in Settings, and side-by-side Settings/preview placement on narrower screens.
+
 ## v0.1.6
 
 - Pressing **⌘Q** while the launcher is open now quits the selected running app instead of quitting Psst, and **⌘W** cleanly dismisses the panel.

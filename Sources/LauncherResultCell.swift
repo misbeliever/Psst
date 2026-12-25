@@ -66,14 +66,20 @@ final class LauncherResultCell: NSTableCellView {
 
         shortcutHint.font = .monospacedSystemFont(ofSize: 11.5, weight: .medium)
         shortcutHint.alignment = .right
+        shortcutHint.setAccessibilityElement(false)
+        shortcutHint.cell?.setAccessibilityElement(false)
         shortcutHint.setContentHuggingPriority(.required, for: .horizontal)
         shortcutHint.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         returnHint.font = .monospacedSystemFont(ofSize: 11.5, weight: .semibold)
         returnHint.alignment = .right
         returnHint.isHidden = true
+        returnHint.setAccessibilityElement(false)
+        returnHint.cell?.setAccessibilityElement(false)
         returnHint.setContentHuggingPriority(.required, for: .horizontal)
         returnHint.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        trailingContainer.setAccessibilityElement(false)
 
         for view in [shortcutHint, returnHint] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
