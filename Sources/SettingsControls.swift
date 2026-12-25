@@ -10,14 +10,7 @@ final class GlassCardView: NSView {
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
 
-        let fill: NSColor = if theme == .system {
-            NSColor.white.withAlphaComponent(isLight ? 0.52 : 0.06)
-        } else if isLight {
-            palette.mantle.withAlphaComponent(0.74)
-        } else {
-            palette.surface0.withAlphaComponent(0.50)
-        }
-        fill.setFill()
+        theme.cardFill(isLight: isLight).setFill()
         path.fill()
 
         let stroke: NSColor = isLight
@@ -26,6 +19,19 @@ final class GlassCardView: NSView {
         stroke.setStroke()
         path.lineWidth = 1
         path.stroke()
+    }
+}
+
+private extension LauncherTheme {
+    func cardFill(isLight: Bool) -> NSColor {
+        if self == .system { return .white.withAlphaComponent(isLight ? 0.52 : 0.06) }
+        return isLight ? palette.mantle.withAlphaComponent(0.74) : palette.surface0.withAlphaComponent(0.50)
+    }
+
+    /// Text for a control on a Settings card. Keeps the fade of an inactive window only as far as it stays readable.
+    func readableOnCard(_ color: NSColor, fills: [NSColor], isLight: Bool) -> NSColor {
+        let background = ([cardFill(isLight: isLight)] + fills).reduce(SRGBColor(palette.base)) { SRGBColor($1).over($0) }
+        return color.readable(on: [background], minimum: DisplayOptions.increaseContrast() ? 7 : 4.5, isLight: isLight)
     }
 }
 
@@ -130,8 +136,10 @@ final class ThemePushButton: SettingsButton {
         let textColor: NSColor
         if isAccent {
             let accent = theme.accentColor(windowActive: isWindowActive, appearance: effectiveAppearance)
+            // In dark themes, Increase Contrast needs a weaker fill. Even white text needs that room.
             let fillAlpha: CGFloat = isLight
                 ? (isWindowActive ? (isHighlighted ? 0.28 : 0.20) : 0.12)
+                : contrast ? (isHighlighted ? 0.18 : 0.14)
                 : (isWindowActive ? (isHighlighted ? 0.34 : 0.24) : 0.15)
             fill = accent.withAlphaComponent(fillAlpha)
             border = accent.withAlphaComponent(contrast ? 0.85 : (isWindowActive ? 0.52 : 0.30))
@@ -142,7 +150,7 @@ final class ThemePushButton: SettingsButton {
                 fill = palette.surface0.withAlphaComponent(alpha)
                 border = palette.border.withAlphaComponent(contrast ? 0.72 : (hovered || isHighlighted ? 0.58 : 0.40))
             } else {
-                let alpha: CGFloat = isHighlighted ? 0.16 : (hovered ? 0.12 : 0.08)
+                let alpha: CGFloat = isHighlighted ? (contrast ? 0.12 : 0.16) : (hovered ? (contrast ? 0.10 : 0.12) : 0.08)
                 fill = NSColor.white.withAlphaComponent(alpha)
                 border = NSColor.white.withAlphaComponent(contrast ? 0.38 : (hovered || isHighlighted ? 0.26 : 0.15))
             }
@@ -155,7 +163,8 @@ final class ThemePushButton: SettingsButton {
         path.lineWidth = contrast ? 1.25 : 1
         path.stroke()
 
-        let attributed = NSAttributedString(string: title, attributes: [.font: labelFont, .foregroundColor: textColor])
+        let readable = isEnabled ? theme.readableOnCard(textColor, fills: [fill], isLight: isLight) : textColor
+        let attributed = NSAttributedString(string: title, attributes: [.font: labelFont, .foregroundColor: readable])
         let textSize = attributed.size()
         let textOrigin = NSPoint(x: bounds.midX - textSize.width / 2, y: bounds.midY - textSize.height / 2)
         attributed.draw(at: textOrigin)
@@ -314,6 +323,7 @@ final class ThemeSegmentedControl: NSSegmentedControl {
         guard segmentCount > 0 else { return }
         let palette = theme.palette
         let isLight = theme.resolvedIsLight(for: effectiveAppearance)
+        let contrast = DisplayOptions.increaseContrast()
         let outer = bounds.insetBy(dx: 0.5, dy: 0.5)
         let outerPath = NSBezierPath(roundedRect: outer, xRadius: 7, yRadius: 7)
 
@@ -335,16 +345,18 @@ final class ThemeSegmentedControl: NSSegmentedControl {
             let title = label(forSegment: index) ?? ""
             let segRect = NSRect(x: CGFloat(index) * segWidth, y: 0, width: segWidth, height: bounds.height)
             let isSelected = index == selectedSegment
+            var fills = [bg]
             if isSelected {
                 let pillRect = segRect.insetBy(dx: 2.5, dy: 2.5)
                 let pill = NSBezierPath(roundedRect: pillRect, xRadius: 5, yRadius: 5)
                 let fillAlpha: CGFloat = isLight
                     ? (isWindowActive ? 0.22 : 0.14)
-                    : (isWindowActive ? 0.28 : 0.18)
-                accent.withAlphaComponent(fillAlpha).setFill()
+                    : contrast ? 0.10 : (isWindowActive ? 0.28 : 0.18)
+                fills.append(accent.withAlphaComponent(fillAlpha))
+                fills[1].setFill()
                 pill.fill()
-                accent.withAlphaComponent(isWindowActive ? 0.52 : 0.30).setStroke()
-                pill.lineWidth = 1
+                accent.withAlphaComponent(contrast ? 0.85 : (isWindowActive ? 0.52 : 0.30)).setStroke()
+                pill.lineWidth = contrast ? 1.25 : 1
                 pill.stroke()
             } else if hoveredIndex == index || pressedIndex == index {
                 let pillRect = segRect.insetBy(dx: 2.5, dy: 2.5)
@@ -352,6 +364,7 @@ final class ThemeSegmentedControl: NSSegmentedControl {
                 let hoverFill: NSColor = isLight
                     ? palette.surface1.withAlphaComponent(pressedIndex == index ? 0.5 : 0.3)
                     : NSColor.white.withAlphaComponent(pressedIndex == index ? 0.10 : 0.05)
+                fills.append(hoverFill)
                 hoverFill.setFill()
                 pill.fill()
             }
@@ -363,7 +376,8 @@ final class ThemeSegmentedControl: NSSegmentedControl {
                 textColor = palette.subtext.withAlphaComponent(isWindowActive ? 1.0 : 0.72)
             }
             let font = NSFont.systemFont(ofSize: 12, weight: isSelected ? .semibold : .medium)
-            let attributed = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: textColor])
+            let readable = theme.readableOnCard(textColor, fills: fills, isLight: isLight)
+            let attributed = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: readable])
             let textSize = attributed.size()
             let textOrigin = NSPoint(x: segRect.midX - textSize.width / 2, y: segRect.midY - textSize.height / 2)
             attributed.draw(at: textOrigin)

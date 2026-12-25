@@ -473,6 +473,37 @@ private func checkReadability() {
                             precondition(ratio(label.textColor!, chip(30, 10)) >= minimum - 0.05,
                                          "\(theme) \(mode.rawValue) \(name) is hard to read")
                         }
+                        // Settings controls, drawn on a card. A label of solid blocks shows the text colour itself.
+                        let glass = GlassCardView()
+                        glass.theme = theme
+                        let card = pixels(of: glass, size: NSSize(width: 60, height: 40), on: base, appearance: appearance)(30, 20)
+                        for active in [true, false] {
+                            for accent in [false, true] {
+                                for pressed in [false, true] {
+                                    let shown = ["███", ""].map { title -> NSColor in
+                                        let button = ThemePushButton(title: title)
+                                        button.theme = theme
+                                        button.isWindowActive = active
+                                        button.isAccent = accent
+                                        button.isHighlighted = pressed
+                                        return pixels(of: button, size: NSSize(width: 80, height: 26), on: card, appearance: appearance)(40, 13)
+                                    }
+                                    precondition(ratio(shown[0], shown[1]) >= minimum - 0.1, "\(theme) \(mode.rawValue) Settings button is hard "
+                                                 + "to read (active \(active), accent \(accent), pressed \(pressed))")
+                                }
+                            }
+                            let shown = ["███", ""].map { title -> (Int, Int) -> NSColor in
+                                let control = ThemeSegmentedControl(labels: [title, title])
+                                control.theme = theme
+                                control.isWindowActive = active
+                                control.selectedSegment = 0
+                                return pixels(of: control, size: NSSize(width: 168, height: 26), on: card, appearance: appearance)
+                            }
+                            for x in [42, 126] {
+                                precondition(ratio(shown[0](x, 13), shown[1](x, 13)) >= minimum - 0.1,
+                                             "\(theme) \(mode.rawValue) Window mode is hard to read (active \(active), selected \(x == 42))")
+                            }
+                        }
                         let border = ratio(row(30, 1), base)
                         let onRow = [selected.text, selected.subtext, selected.accentText].map { ratio($0, row(30, 22)) }
                         if contrast {
