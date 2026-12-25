@@ -3,11 +3,14 @@ import AppKit
 final class LauncherPanel: NSPanel {
     var lastDragOrigin: NSPoint?
     var handleKey: ((NSEvent) -> Bool)?
+    var onCloseRequest: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     override func cancelOperation(_ sender: Any?) { orderOut(sender) }
-    override func performClose(_ sender: Any?) { orderOut(sender) }
+    override func performClose(_ sender: Any?) {
+        if let onCloseRequest { onCloseRequest() } else { orderOut(sender) }
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, handleKey?(event) == true { return }

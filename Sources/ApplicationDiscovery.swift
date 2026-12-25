@@ -15,7 +15,7 @@ struct Application: Equatable {
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.name == rhs.name && lhs.url == rhs.url
+        lhs.name == rhs.name && lhs.url == rhs.url && lhs.resolvedURL == rhs.resolvedURL
     }
 
     var exists: Bool { FileManager.default.fileExists(atPath: url.path) }

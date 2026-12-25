@@ -3,6 +3,7 @@ import AppKit
 extension Launcher {
     func configurePanel() {
         panel.handleKey = { [weak self] event in self?.handlePanelKey(event) ?? false }
+        panel.onCloseRequest = { [weak self] in self?.dismiss() }
         panel.title = "Psst"
         panel.isReleasedWhenClosed = false
         panel.level = .floating

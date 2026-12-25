@@ -69,14 +69,18 @@ final class GlobalHotKeyManager {
     func registerClipboard(_ shortcut: LauncherShortcut) -> Bool {
         if clipboardHotKey != nil { return true }
         guard eventHandler != nil else { return false }
-        return RegisterEventHotKey(
+        var replacement: EventHotKeyRef?
+        let status = RegisterEventHotKey(
             shortcut.keyCode,
             shortcut.modifiers,
             EventHotKeyID(signature: Self.signature, id: Self.clipboardID),
             GetApplicationEventTarget(),
             0,
-            &clipboardHotKey
-        ) == noErr
+            &replacement
+        )
+        guard status == noErr, let replacement else { return false }
+        clipboardHotKey = replacement
+        return true
     }
 
     func unregisterClipboard() {
@@ -87,8 +91,13 @@ final class GlobalHotKeyManager {
     func unregisterAll() {
         if let mainHotKey { UnregisterEventHotKey(mainHotKey) }
         mainHotKey = nil
+        mainHotKeyID = 0
         unregisterClipboard()
         if let eventHandler { RemoveEventHandler(eventHandler) }
         eventHandler = nil
+    }
+
+    deinit {
+        unregisterAll()
     }
 }

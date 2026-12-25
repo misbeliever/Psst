@@ -13,22 +13,29 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   release:
     runs-on: macos-latest
+    timeout-minutes: 20
     permissions:
       contents: write
     outputs:
       sha256: ${{ steps.package.outputs.sha256 }}
+      commit_sha: ${{ steps.meta.outputs.commit_sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
           persist-credentials: false
       - name: Check version and extract release notes
+        id: meta
         shell: bash
         run: |
           version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
@@ -36,12 +43,14 @@ jobs:
             echo "::error::Expected tag v$version from Info.plist"
             exit 1
           fi
+          commit_sha=$(git rev-parse HEAD)
+          echo "commit_sha=$commit_sha" >> "$GITHUB_OUTPUT"
           awk -v tag="$RELEASE_TAG" '
             /^## / { if (found) exit; found = ($2 == tag); next }
             found { print }
           ' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md || { echo "::error::Missing changelog entry"; exit 1; }
-          printf '\n[Source code (GPLv3)](https://github.com/%s/archive/%s.zip)\n' "$GITHUB_REPOSITORY" "$(git rev-parse HEAD)" >> notes.md
+          printf '\n[Source code (GPLv3)](https://github.com/%s/archive/%s.zip)\n' "$GITHUB_REPOSITORY" "$commit_sha" >> notes.md
       - run: ./build.sh
       - run: ./test.sh
       - name: Package Psst
@@ -64,11 +73,18 @@ jobs:
     needs: release
     if: github.event.repository.private == false
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Verify public download and fetch tagged source
         env:
           SHA256: ${{ needs.release.outputs.sha256 }}
+          COMMIT_SHA: ${{ needs.release.outputs.commit_sha }}
         run: |
+          tag_sha=$(curl -fsSL --retry 3 "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" | jq -r '.sha')
+          if [[ "$tag_sha" != "$COMMIT_SHA" ]]; then
+            echo "::error::Tag $RELEASE_TAG moved from tested commit $COMMIT_SHA to $tag_sha"
+            exit 1
+          fi
           curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/Psst-arm64.zip" -o Psst-arm64.zip
           echo "$SHA256  Psst-arm64.zip" | sha256sum --check
           curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$RELEASE_TAG.tar.gz" -o source.tar.gz
@@ -85,8 +101,8 @@ jobs:
         run: |
           source_sha=$(sha256sum ../source.tar.gz | cut -d ' ' -f 1)
           source_url="https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$RELEASE_TAG.tar.gz"
-          sed -i -e "s|^  url .*|  url \"$source_url\"|" \
-                 -e "s|^  sha256 .*|  sha256 \"$source_sha\"|" Formula/psst.rb
+          sed -i -e "0,/^  url /s|^  url .*|  url \"$source_url\"|" \
+                 -e "0,/^  sha256 /s|^  sha256 .*|  sha256 \"$source_sha\"|" Formula/psst.rb
           grep -Fx "  url \"$source_url\"" Formula/psst.rb
           grep -Fx "  sha256 \"$source_sha\"" Formula/psst.rb
           mkdir -p Casks
@@ -106,6 +122,13 @@ jobs:
             app "Psst.app"
 
             uninstall quit: "local.psst.launcher"
+
+            zap trash: [
+              "~/Library/LaunchAgents/local.psst.launcher.login.plist",
+              "~/Library/LaunchAgents/local.psst.launcher.homebrew.plist",
+              "~/Library/Preferences/local.psst.launcher.plist",
+              "~/Library/Preferences/local.psst.launcher.formula.plist",
+            ]
           end
           RUBY
           git config user.name "misbeliever"

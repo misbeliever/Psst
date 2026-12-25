@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Pressing **⌘Q** while the launcher is open now quits the selected running app instead of quitting Psst, and **⌘W** cleanly dismisses the panel.
+- Pressing **Esc** while composing text with an input method no longer exits Clipboard History or clears your search.
+- Turning **Open at login** off no longer gets stuck when macOS refuses to remove an obsolete login item.
+- Shortcut recording now catches real system shortcut conflicts before saving and blocks bare **⌘** commands like **⌘Q**, **⌘W**, and **⌘C**, while keeping simple shortcuts like **⌃Space**, **⌥Space**, and **⌘Space** working.
+- VoiceOver now announces the selected result as you move with the arrow keys, along with empty states, errors, and shortcut recording prompts.
+- Background process exits no longer wake the launcher to rescan running apps, symlinked app updates refresh running state reliably, and release builds now enable Hardened Runtime and clean up launch agents/preferences on `brew uninstall --zap`.
+
 ## v0.1.5
 
 - VoiceOver can now find and press the **Open**, **Clipboard History** and Settings buttons in the launcher, and says which apps are running.

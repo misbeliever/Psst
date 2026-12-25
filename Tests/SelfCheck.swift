@@ -106,7 +106,7 @@ private func checkOpenAtLogin() throws {
     try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
     try files.createSymbolicLink(at: executable, withDestinationURL: URL(fileURLWithPath: "/usr/bin/true"))
 
-    // macOS refuses to touch the old item after an update. The switch must work anyway.
+    // macOS refuses to touch the old item after an update. Turning it on and off must work anyway.
     old = .requiresApproval
     oldRefuses = true
     press()
@@ -114,9 +114,9 @@ private func checkOpenAtLogin() throws {
     precondition(!settings.loginInfo.stringValue.contains("Couldn’t"), "A working switch must not show an error")
     precondition(try! job()["ProgramArguments"] as! [String] == ["/usr/bin/open", "-g", app.path])
     precondition(try! job()["RunAtLoad"] as? Bool == true)
-    old = .notRegistered
     press()
-    precondition(!toggle.isOn && item.status == .notRegistered && !files.fileExists(atPath: item.plist.path))
+    precondition(!toggle.isOn && item.status == .notRegistered && !files.fileExists(atPath: item.plist.path),
+                 "Turning off with an unremovable obsolete item must not trap the switch on")
 
     // An item from an earlier version shows as on, is replaced when turned on, and can be turned off.
     oldRefuses = false
@@ -368,6 +368,41 @@ private func checkLaunching() throws {
     precondition(!launcher.statusMessage.isHidden, "A background refresh must keep the message")
     launcher.prepareForPresentation(clipboardMode: false)
     precondition(launcher.statusMessage.isHidden, "The next open must start clean")
+
+    // Command+Q quits the selected running app instead of Psst; Command+W routes through dismiss().
+    let runningApp = Application(name: "Other", url: root)
+    launcher.applications = [runningApp]
+    launcher.runningApps.runningByURL[runningApp.resolvedURL] = .current
+    launcher.search.stringValue = ""
+    launcher.updateResults()
+    var terminated: [NSRunningApplication] = []
+    launcher.terminateApplication = { terminated.append($0); return true }
+    let cmdQ = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                windowNumber: 0, context: nil, characters: "q", charactersIgnoringModifiers: "q",
+                                isARepeat: false, keyCode: UInt16(kVK_ANSI_Q))!
+    precondition(launcher.handlePanelKey(cmdQ) && terminated.count == 1)
+
+    launcher.previewingFromSettings = true
+    launcher.panel.performClose(nil)
+    precondition(!launcher.previewingFromSettings, "performClose must route through dismiss()")
+
+    launcher.setClipboardMode(true)
+    precondition(launcher.table.accessibilityLabel() == "Clipboard History")
+    launcher.setClipboardMode(false)
+    precondition(launcher.table.accessibilityLabel() == "Applications")
+
+    // Application.== must include resolvedURL so symlink retargets refresh properly.
+    let targetA = root.appendingPathComponent("TargetA.app")
+    let targetB = root.appendingPathComponent("TargetB.app")
+    let linkURL = root.appendingPathComponent("Link.app")
+    try files.createDirectory(at: targetA, withIntermediateDirectories: true)
+    try files.createDirectory(at: targetB, withIntermediateDirectories: true)
+    try files.createSymbolicLink(at: linkURL, withDestinationURL: targetA)
+    let beforeRetarget = Application(name: "Link", url: linkURL)
+    try files.removeItem(at: linkURL)
+    try files.createSymbolicLink(at: linkURL, withDestinationURL: targetB)
+    let afterRetarget = Application(name: "Link", url: linkURL)
+    precondition(beforeRetarget != afterRetarget, "Application.== must compare resolvedURL")
 }
 
 private func checkSystemThemeColors() {
@@ -651,7 +686,9 @@ private func checkGlobalShortcuts() {
 
     let initialMode = GetSymbolicHotKeyMode()
     var attempts: [LauncherShortcut] = []
+    var modesDuringUpdate: [OptionBits] = []
     let settings = ShortcutSettings(update: { shortcut in
+        modesDuringUpdate.append(GetSymbolicHotKeyMode())
         attempts.append(shortcut)
         return manager.registerMain(shortcut)
     }, updateAppearance: { _ in }, clipboard: ClipboardHistory(), updateClipboard: { true })
@@ -661,6 +698,7 @@ private func checkGlobalShortcuts() {
     func startRecording() {
         button.performClick(nil)
         precondition(GetSymbolicHotKeyMode() == OptionBits(kHIHotKeyModeAllDisabled))
+        precondition(button.accessibilityLabel() == "Cancel shortcut recording")
     }
     func sendKey(_ code: Int, flags: NSEvent.ModifierFlags = []) {
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
@@ -672,21 +710,34 @@ private func checkGlobalShortcuts() {
     startRecording()
     sendKey(kVK_Escape)
     precondition(attempts.isEmpty && GetSymbolicHotKeyMode() == initialMode)
+    precondition(button.accessibilityLabel() == "Change global shortcut")
     startRecording()
     settings.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: window))
     precondition(GetSymbolicHotKeyMode() == initialMode)
     startRecording()
     let flags: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
     sendKey(kVK_F18, flags: flags)
-    precondition(attempts == [second] && GetSymbolicHotKeyMode() == OptionBits(kHIHotKeyModeAllDisabled))
+    precondition(attempts == [second] && modesDuringUpdate == [initialMode]
+                 && GetSymbolicHotKeyMode() == OptionBits(kHIHotKeyModeAllDisabled))
     manager.unregisterClipboard()
     sendKey(kVK_F18, flags: flags)
-    precondition(attempts == [second, second] && GetSymbolicHotKeyMode() == initialMode)
+    precondition(attempts == [second, second] && modesDuringUpdate == [initialMode, initialMode]
+                 && GetSymbolicHotKeyMode() == initialMode)
     precondition(!manager.registerClipboard(second))
     precondition(manager.registerClipboard(first))
     startRecording()
     window.close()
     precondition(GetSymbolicHotKeyMode() == initialMode)
+
+    // Reserved bare Command shortcuts are blocked; simple single-modifier launcher shortcuts stay allowed.
+    for (code, key) in [(kVK_ANSI_Q, "Q"), (kVK_ANSI_W, "W"), (kVK_ANSI_C, "C")] {
+        precondition(LauncherShortcut(keyCode: UInt32(code), modifiers: UInt32(cmdKey), key: key).isReservedSystemCommand)
+    }
+    for (code, mods, key) in [(kVK_Space, controlKey, "Space"), (kVK_Space, optionKey, "Space"),
+                              (kVK_Space, cmdKey, "Space"), (kVK_Space, controlKey | optionKey, "Space")] {
+        let allowed = LauncherShortcut(keyCode: UInt32(code), modifiers: UInt32(mods), key: key)
+        precondition(allowed.isValid && !allowed.isReservedSystemCommand)
+    }
 }
 
 @main

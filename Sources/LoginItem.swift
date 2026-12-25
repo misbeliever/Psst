@@ -35,10 +35,11 @@ struct LoginItem {
         FileManager.default.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/Psst").path)
     }
 
+    private var oldIsActive: Bool { oldStatus() == .enabled }
     private var oldIsOn: Bool { [.enabled, .requiresApproval].contains(oldStatus()) }
 
     var status: SMAppService.Status {
-        guard FileManager.default.fileExists(atPath: plist.path) else { return oldIsOn ? oldStatus() : .notRegistered }
+        guard FileManager.default.fileExists(atPath: plist.path) else { return oldIsActive ? .enabled : .notRegistered }
         guard let data = try? Data(contentsOf: plist),
               let saved = try? PropertyListSerialization.propertyList(from: data, format: nil) as? NSDictionary,
               saved.isEqual(to: job), appIsInstalled
@@ -81,6 +82,9 @@ struct LoginItem {
 
     func disable() throws {
         if FileManager.default.fileExists(atPath: plist.path) { try FileManager.default.removeItem(at: plist) }
-        if oldIsOn { try removeOld() }
+        if oldIsOn {
+            do { try removeOld() }
+            catch where !oldIsActive {}
+        }
     }
 }

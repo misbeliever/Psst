@@ -22,6 +22,19 @@ struct LauncherShortcut: Codable, Equatable {
         return mods + [key]
     }
 
+    private static let reservedCommandKeyCodes: Set<Int> = [
+        kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_C, kVK_ANSI_V,
+        kVK_ANSI_X, kVK_ANSI_Z, kVK_ANSI_A, kVK_ANSI_Comma, kVK_Tab
+    ]
+
+    var isValid: Bool {
+        modifiers & UInt32(controlKey | optionKey | cmdKey) != 0 && !key.isEmpty
+    }
+
+    var isReservedSystemCommand: Bool {
+        modifiers == UInt32(cmdKey) && Self.reservedCommandKeyCodes.contains(Int(keyCode))
+    }
+
     func conflicts(with other: LauncherShortcut) -> Bool {
         keyCode == other.keyCode && modifiers == other.modifiers
     }

@@ -530,8 +530,10 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         }
         recordButton.title = "Cancel"
         recordButton.isAccent = true
+        recordButton.setAccessibilityLabel("Cancel shortcut recording")
         statusDot.color = currentAppearance.theme.palette.accent
         statusMessage.stringValue = "Press any shortcut (e.g. ⌃Space, ⌘Space). Esc to cancel."
+        announce("Press any shortcut, or Escape to cancel.")
         symbolicHotKeyToken = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.window else { return event }
@@ -539,24 +541,53 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
             if event.keyCode == UInt16(kVK_Escape) {
                 self.stopRecording()
             } else if let candidate = LauncherShortcut(event: event) {
-                if self.clipboard.isEnabled, candidate.conflicts(with: .clipboard) {
+                if candidate.isReservedSystemCommand {
                     self.statusDot.color = .systemOrange
-                    self.statusMessage.stringValue = "Used by Clipboard History. Try another."
-                } else if self.update(candidate) {
-                    self.shortcut = candidate
-                    self.isRegistered = true
-                    self.stopRecording()
-                    self.showClipboardSettings(shortcutRegistered: self.updateClipboard())
+                    let msg = "Reserved for macOS commands. Try another."
+                    self.statusMessage.stringValue = msg
+                    self.announce(msg)
+                } else if self.clipboard.isEnabled, candidate.conflicts(with: .clipboard) {
+                    self.statusDot.color = .systemOrange
+                    let msg = "Used by Clipboard History. Try another."
+                    self.statusMessage.stringValue = msg
+                    self.announce(msg)
                 } else {
-                    self.statusDot.color = .systemOrange
-                    self.statusMessage.stringValue = "That shortcut is unavailable. Try another."
+                    if let token = self.symbolicHotKeyToken {
+                        PopSymbolicHotKeyMode(token)
+                        self.symbolicHotKeyToken = nil
+                    }
+                    if self.update(candidate) {
+                        self.shortcut = candidate
+                        self.isRegistered = true
+                        self.stopRecording()
+                        self.showClipboardSettings(shortcutRegistered: self.updateClipboard())
+                    } else {
+                        self.symbolicHotKeyToken = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
+                        self.statusDot.color = .systemOrange
+                        let msg = "That shortcut is unavailable. Try another."
+                        self.statusMessage.stringValue = msg
+                        self.announce(msg)
+                    }
                 }
             } else {
                 self.statusDot.color = .systemOrange
-                self.statusMessage.stringValue = "Include Control, Option, or Command."
+                let msg = "Include Control, Option, or Command."
+                self.statusMessage.stringValue = msg
+                self.announce(msg)
             }
             return nil
         }
+    }
+
+    private func announce(_ message: String) {
+        NSAccessibility.post(
+            element: window,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ]
+        )
     }
 
     private func stopRecording() {
@@ -569,6 +600,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         self.monitor = nil
         recordButton.title = "Change…"
         recordButton.isAccent = false
+        recordButton.setAccessibilityLabel("Change global shortcut")
         showCurrentShortcut()
     }
 

@@ -65,14 +65,16 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     var lastApplicationRefresh: TimeInterval = 0
     static let applicationRefreshInterval: TimeInterval = 30
     var shortcut = UserDefaults.psst.data(forKey: "launcherShortcut")
-        .flatMap { try? JSONDecoder().decode(LauncherShortcut.self, from: $0) } ?? .standard
+        .flatMap { try? JSONDecoder().decode(LauncherShortcut.self, from: $0) }
+        .flatMap { $0.isValid && !$0.isReservedSystemCommand ? $0 : nil } ?? .standard
     lazy var onShortcutUnavailable: () -> Void = { [weak self] in self?.showSettings() }
     lazy var signInDate = LoginItem.signInDate()
     private var ignoredSignInOpen = false
-    // Tests replace this so they never open a real app.
+    // Tests replace these so they never open or quit a real app.
     var launchApplication: (URL, NSWorkspace.OpenConfiguration, @escaping (Error?) -> Void) -> Void = { url, config, done in
         NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in done(error) }
     }
+    var terminateApplication: (NSRunningApplication) -> Bool = { $0.terminate() }
     let clipboard = ClipboardHistory()
     var showingClipboard = false
     var settingsLoaded = false
@@ -89,6 +91,8 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         return controller
     }()
     var refreshing = false
+    private var pendingForcedRefresh = false
+    private var lastAnnouncement: String?
     var pendingLaunchID: UUID?
     let measure = CommandLine.arguments.contains("--measure")
     let positionKey = "launcherTopLeft"
@@ -153,12 +157,16 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
         runningApps.onLaunch = { [weak self] url, app in
             guard let self else { return }
-            if app.activationPolicy == .regular, !self.applications.contains(where: { $0.resolvedURL == url }) {
+            if self.applications.contains(where: { $0.resolvedURL == url }) {
+                self.runningAppsChanged()
+            } else if app.activationPolicy == .regular {
                 self.refreshApplications(force: true)
             }
+        }
+        runningApps.onTerminate = { [weak self] url in
+            guard let self, self.applications.contains(where: { $0.resolvedURL == url }) else { return }
             self.runningAppsChanged()
         }
-        runningApps.onTerminate = { [weak self] in self?.runningAppsChanged() }
         runningApps.start()
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(displayOptionsChanged),
@@ -235,9 +243,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     private func setShortcut(_ candidate: LauncherShortcut) -> Bool {
+        guard candidate.isValid, !candidate.isReservedSystemCommand else { return false }
         if clipboard.isEnabled, candidate.conflicts(with: .clipboard) { return false }
         if hotKeys.isMainRegistered, candidate.conflicts(with: shortcut) { return true }
-        guard let data = try? JSONEncoder().encode(candidate), hotKeys.registerMain(candidate) else { return false }
+        guard let data = try? JSONEncoder().encode(candidate),
+              hotKeys.install(),
+              hotKeys.registerMain(candidate) else { return false }
         shortcut = candidate
         UserDefaults.psst.set(data, forKey: "launcherShortcut")
         return true
@@ -372,6 +383,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     func setClipboardMode(_ enabled: Bool) {
         showingClipboard = enabled
+        table.setAccessibilityLabel(enabled ? "Clipboard History" : "Applications")
         updateSearchPlaceholder()
         search.stringValue = ""
         updateClipboardChromeVisibility()
@@ -395,21 +407,32 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             if !event.isARepeat { openSelection() }
             return true
         }
-        if modifiers == .command, !event.isARepeat {
-            if event.keyCode == UInt16(kVK_ANSI_Comma) {
-                showSettings()
+        if modifiers == .command {
+            if event.keyCode == UInt16(kVK_ANSI_Q) {
+                if !event.isARepeat, results.indices.contains(table.selectedRow),
+                   case let .application(app) = results[table.selectedRow],
+                   let running = runningApplication(for: app) {
+                    _ = terminateApplication(running)
+                }
                 return true
             }
-            if let index = Self.quickLaunchKeyCodes.firstIndex(of: event.keyCode),
-               results.indices.contains(index) {
-                table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-                table.scrollRowToVisible(index)
-                openSelection()
-                return true
+            if !event.isARepeat {
+                if event.keyCode == UInt16(kVK_ANSI_Comma) {
+                    showSettings()
+                    return true
+                }
+                if let index = Self.quickLaunchKeyCodes.firstIndex(of: event.keyCode),
+                   results.indices.contains(index) {
+                    table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+                    table.scrollRowToVisible(index)
+                    openSelection()
+                    return true
+                }
             }
         }
         guard showingClipboard else { return false }
         if event.keyCode == kVK_Escape, modifiers.isEmpty {
+            if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
             setClipboardMode(false)
             return true
         }
@@ -442,6 +465,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
 
     func dismiss() {
         previewingFromSettings = false
+        lastAnnouncement = nil
         panel.orderOut(nil)
         scheduleOffscreenPrepare()
     }
@@ -461,7 +485,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     }
 
     func refreshApplications(force: Bool = false) {
-        guard !refreshing else { return }
+        guard !refreshing else {
+            if force { pendingForcedRefresh = true }
+            return
+        }
         let now = ProcessInfo.processInfo.systemUptime
         guard force || now - lastApplicationRefresh >= Self.applicationRefreshInterval else { return }
         lastApplicationRefresh = now
@@ -471,6 +498,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             DispatchQueue.main.async {
                 self.refreshing = false
                 self.applyApplicationRefresh(applications)
+                if self.pendingForcedRefresh {
+                    self.pendingForcedRefresh = false
+                    self.refreshApplications(force: true)
+                }
             }
         }
     }
@@ -492,12 +523,39 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         updateResults()
     }
 
+    private func announce(_ message: String) {
+        guard panel.isVisible, !message.isEmpty else { return }
+        lastAnnouncement = message
+        NSAccessibility.post(
+            element: panel,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ]
+        )
+    }
+
+    private func announceCurrentSelection() {
+        guard results.indices.contains(table.selectedRow) else { return }
+        let result = results[table.selectedRow]
+        let isRunning: Bool
+        if case let .application(app) = result {
+            isRunning = runningApplication(for: app) != nil
+        } else {
+            isRunning = false
+        }
+        let runningSuffix = isRunning ? ", Running" : ""
+        announce("\(result.name)\(runningSuffix), \(actionTitle(for: result))")
+    }
+
     private func showTransientError(_ message: String) {
         statusMessage.stringValue = message
         statusMessage.isHidden = false
         for view in hintStack.arrangedSubviews where view !== statusMessage {
             view.isHidden = true
         }
+        announce(message)
     }
 
     private func resetFooterHints() {
@@ -546,6 +604,13 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
         if showingClipboard { emptyMessage.stringValue = query.isEmpty ? "Clipboard history is empty" : "No matching clips" }
         emptyMessage.isHidden = !results.isEmpty
         scroll.isHidden = results.isEmpty
+        if results.isEmpty {
+            if panel.isVisible, emptyMessage.stringValue != lastAnnouncement {
+                announce(emptyMessage.stringValue)
+            }
+        } else {
+            lastAnnouncement = nil
+        }
         // A background refresh must not wipe an error the user is still reading.
         if !preservingSelection { resetFooterHints() }
 
@@ -682,6 +747,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
         switch command {
         case #selector(NSResponder.cancelOperation(_:)):
+            guard !textView.hasMarkedText() else { return false }
             dismiss()
         case #selector(NSResponder.insertNewline(_:)):
             guard !textView.hasMarkedText() else { return false }
@@ -690,8 +756,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
             guard !results.isEmpty else { return true }
             let offset = command == #selector(NSResponder.moveDown(_:)) ? 1 : -1
             let row = min(max(table.selectedRow + offset, 0), results.count - 1)
+            let changed = row != table.selectedRow
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             table.scrollRowToVisible(row)
+            if changed { announceCurrentSelection() }
         default:
             return false
         }

@@ -1,5 +1,5 @@
 #!/bin/zsh
-set -eu
+set -euo pipefail
 cd -- "${0:A:h}"
 cache="$PWD/build/ModuleCache"
 cache_stamp="$PWD/build/.module-cache-path"
@@ -16,10 +16,7 @@ for file in Sources/*.swift; do
 done
 sources+=(Tests/SelfCheck.swift)
 
-compiler=(xcrun swiftc)
-if command -v trm >/dev/null; then
-    compiler=(trm swiftc)
-fi
+compiler=(${=PSST_SWIFTC:-xcrun swiftc})
 "${compiler[@]}" -target "$(uname -m)-apple-macosx27.0" -module-cache-path "$cache" -O "${sources[@]}" -o "$PWD/build/PsstChecks"
 
 if (( $# > 0 )); then
