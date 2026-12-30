@@ -78,6 +78,7 @@ final class ApplicationFolderWatcher {
 struct Application: Equatable {
     let name: String
     let url: URL
+    let path: String
     // The real bundle behind symlinks such as /Applications/Safari.app. Running apps are matched on this.
     let resolvedURL: URL
     let alternateNames: [String]
@@ -87,6 +88,7 @@ struct Application: Equatable {
     init(name: String, url: URL, alternateNames: [String] = []) {
         self.name = name
         self.url = url
+        path = url.path
         resolvedURL = url.resolvingSymlinksInPath()
         self.alternateNames = alternateNames
         indexedName = LauncherResult.IndexedText(name)

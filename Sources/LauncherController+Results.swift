@@ -56,12 +56,15 @@ extension Launcher {
         }
         if modifiers == .command {
             let key = event.charactersIgnoringModifiers?.lowercased()
-            if key == "q" {
-                if !event.isARepeat, results.indices.contains(table.selectedRow),
-                   case let .application(app) = results[table.selectedRow],
-                   let running = runningApplication(for: app) {
-                    _ = terminateApplication(running)
+            if !showingClipboard, key == "k" || key == "p" {
+                if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
+                if !event.isARepeat {
+                    if key == "k" { showActions() } else { toggleFavorite() }
                 }
+                return true
+            }
+            if key == "q" {
+                if !event.isARepeat { quitSelection() }
                 return true
             }
             if key == "w" {
@@ -181,7 +184,8 @@ extension Launcher {
             isRunning = false
         }
         let runningSuffix = isRunning ? ", Running" : ""
-        announce("\(result.name)\(runningSuffix), \(actionTitle(for: result))")
+        let pinned = result.historyKey.map(choices.pins.contains) == true ? ", Pinned" : ""
+        announce("\(result.name)\(pinned)\(runningSuffix), \(actionTitle(for: result))")
     }
 
     func showTransientError(_ message: String) {
@@ -259,21 +263,20 @@ extension Launcher {
         }
 
         if activeModifierFlags == .command {
-            if case let .application(app) = selected {
-                if runningApplication(for: app) != nil {
-                    navGroup.isHidden = false
-                    closeGroup.isHidden = true
-                    navigateKey.text = "⌘Q"
-                    navigateLabel.stringValue = "Quit"
-                    return
-                } else if results.count > 1 {
-                    navGroup.isHidden = false
-                    closeGroup.isHidden = true
-                    navigateKey.text = "⌘1–\(min(results.count, 6))"
-                    navigateLabel.stringValue = "Jump"
-                    return
+            if !showingClipboard, selected != nil || !choices.hidden.isEmpty {
+                closeGroup.isHidden = false
+                closeKey.text = "⌘K"
+                closeLabel.stringValue = "Actions"
+                navGroup.isHidden = true
+                if case let .application(app) = selected {
+                    let running = runningApplication(for: app) != nil
+                    navGroup.isHidden = !running && results.count < 2
+                    navigateKey.text = running ? "⌘Q" : "⌘1–\(min(results.count, 6))"
+                    navigateLabel.stringValue = running ? "Quit" : "Jump"
                 }
-            } else if case .clipboardEntry = selected {
+                return
+            }
+            if case .clipboardEntry = selected {
                 navGroup.isHidden = false
                 closeGroup.isHidden = false
                 navigateKey.text = "⌘Y"
@@ -310,7 +313,7 @@ extension Launcher {
             nextResults = clipboard.entries.filter { query.isEmpty || $0.localizedStandardContains(query) }
                 .map(LauncherResult.clipboardEntry)
         } else {
-            nextResults = LauncherResult.search(query, applications: applications, history: history)
+            nextResults = LauncherResult.search(query, applications: applications, history: history, choices: choices)
         }
         let dataChanged = needsTableReload || nextResults != results || query != renderedQuery
             || showingClipboard != renderedClipboardMode
@@ -466,6 +469,15 @@ extension Launcher {
         let shortcutNumber = (0..<6).contains(shortcutOffset) ? shortcutOffset + 1 : nil
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let matched = query.isEmpty ? Set<Int>() : Set(result.matchedIndices(for: query))
+        func subtitle(_ location: String) -> String {
+            guard let key = result.historyKey else { return location }
+            let prefix = choices.pins.contains(key) ? "★ " : ""
+            if let alias = choices.aliases[key] { return "\(prefix)\(location) · \(alias)" }
+            if !query.isEmpty, let alias = result.matchedAlias(for: query), !location.localizedCaseInsensitiveContains(alias) {
+                return "\(prefix)\(location) · \(alias)"
+            }
+            return prefix + location
+        }
         switch result {
         case let .application(app):
             let appIcon = iconStore.appIcon(for: app, size: appearance.layout.iconSize) { [weak self] url in
@@ -482,24 +494,11 @@ extension Launcher {
                 }
             }
             let isRunning = runningApplication(for: app) != nil
-            let subtitle: String
-            if !query.isEmpty, let alias = result.matchedAlias(for: query),
-               !app.location.localizedCaseInsensitiveContains(alias) {
-                subtitle = "\(app.location) · \(alias)"
-            } else {
-                subtitle = app.location
-            }
-            cell.display(name: result.name, matchedIndices: matched, location: subtitle, icon: appIcon,
+            cell.display(name: result.name, matchedIndices: matched, location: subtitle(app.location), icon: appIcon,
                          tooltip: app.url.path, isRunning: isRunning,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         case let .systemSetting(pane):
-            let subtitle: String
-            if let alias = result.matchedAlias(for: query), !pane.section.localizedCaseInsensitiveContains(alias) {
-                subtitle = "\(pane.section) · \(alias)"
-            } else {
-                subtitle = pane.section
-            }
-            cell.display(name: pane.name, matchedIndices: matched, location: subtitle, icon: iconStore.paneIcon(for: pane),
+            cell.display(name: pane.name, matchedIndices: matched, location: subtitle(pane.section), icon: iconStore.paneIcon(for: pane),
                          tooltip: pane.url.absoluteString, isRunning: false,
                          shortcutNumber: shortcutNumber, isSelected: isSelected, appearance: appearance)
         case .settings:

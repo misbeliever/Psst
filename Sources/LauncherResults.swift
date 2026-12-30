@@ -20,7 +20,7 @@ enum LauncherResult: Equatable {
     // Stored in LauncherHistory's "path" field. App keys stay plain paths so saved history still applies.
     var historyKey: String? {
         switch self {
-        case let .application(app): app.url.path
+        case let .application(app): app.path
         case let .systemSetting(pane): pane.url.absoluteString
         case .settings: "psst:settings"
         case .clipboardHistory: "psst:clipboard"
@@ -30,7 +30,7 @@ enum LauncherResult: Equatable {
 
     private var appPath: String? {
         guard case let .application(app) = self else { return nil }
-        return app.url.path
+        return app.path
     }
 
     func hasSameIdentity(as other: Self) -> Bool {
@@ -38,13 +38,30 @@ enum LauncherResult: Equatable {
         return self == other
     }
 
-    static func search(_ query: String, applications: [Application], history: LauncherHistory = .init()) -> [Self] {
+    static func search(_ query: String, applications: [Application], history: LauncherHistory = .init(),
+                       choices: LauncherChoices = .init()) -> [Self] {
         if query.isEmpty {
+            let visible = choices.hidden.isEmpty ? applications : applications.filter { !choices.hidden.contains($0.path) }
             let recency = history.recencyByPath
-            guard !recency.isEmpty else { return applications.map(Self.application) }
-            return applications.map { (app: $0, lastPick: recency[$0.url.path, default: -1]) }
+            if choices.pins.isEmpty && recency.isEmpty { return visible.map(Self.application) }
+            let pins = Set(choices.pins)
+            var favorites: [String: Self] = [:]
+            if !pins.isEmpty {
+                for entry in indexedPanes where pins.contains(entry.pane.url.absoluteString) {
+                    favorites[entry.pane.url.absoluteString] = .systemSetting(entry.pane)
+                }
+            }
+            let rest = visible.compactMap { app -> (app: Application, lastPick: Int)? in
+                let path = app.path
+                if pins.contains(path) {
+                    favorites[path] = .application(app)
+                    return nil
+                }
+                return (app, recency[path, default: -1])
+            }
                 .sorted { $0.lastPick > $1.lastPick }
-                .map { .application($0.app) }
+                .map { Self.application($0.app) }
+            return choices.pins.compactMap { favorites[$0] } + rest
         }
         guard let compiled = CompiledQuery(query) else { return [] }
         let preferences = history.preferences(for: query)
@@ -66,8 +83,12 @@ enum LauncherResult: Equatable {
             matches.append((result, effectiveRank, tier, negScore))
         }
 
+        let alias = choices.aliasTarget(query)
+        var exactAlias: Self?
         for app in applications {
-            if let rank = Self.rank(application: app, query: compiled) {
+            if let alias, app.path == alias, !choices.hidden.contains(app.path) {
+                exactAlias = .application(app)
+            } else if let rank = Self.rank(application: app, query: compiled), !choices.hidden.contains(app.path) {
                 add(.application(app), rank: rank)
             }
         }
@@ -78,7 +99,9 @@ enum LauncherResult: Equatable {
             add(.clipboardHistory, rank: rank)
         }
         for entry in Self.indexedPanes {
-            if let rank = Self.rank(pane: entry, query: compiled) {
+            if let alias, entry.pane.url.absoluteString == alias {
+                exactAlias = .systemSetting(entry.pane)
+            } else if let rank = Self.rank(pane: entry, query: compiled) {
                 add(.systemSetting(entry.pane), rank: rank)
             }
         }
@@ -89,6 +112,7 @@ enum LauncherResult: Equatable {
             if $0.negScore != $1.negScore { return $0.negScore < $1.negScore }
             return $0.rank < $1.rank
         }
+        if let exactAlias { return [exactAlias] + matches.map(\.result) }
         return matches.map(\.result)
     }
 

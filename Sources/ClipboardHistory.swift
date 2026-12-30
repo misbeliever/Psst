@@ -4,6 +4,15 @@ final class ClipboardHistory {
     private static let entriesKey = "clipboardHistoryEntries"
     private static let enabledKey = "clipboardHistoryEnabled"
     private static let clearsOnLockKey = "clipboardClearsOnLock"
+    private static let exclusionsKey = "clipboardExcludedApps"
+    // Match distinctive credential formats only. Arbitrary passwords cannot be identified reliably.
+    private static let secret = try! NSRegularExpression(pattern: [
+        #"-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY-----"#,
+        #"\b(?:gh[pousr]_|github_pat_|glpat-|npm_|sk-|sk_(?:live|test)_|xox[baprs]-)[A-Za-z0-9_-]{20,}"#,
+        #"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"#,
+        #"\bAIza[A-Za-z0-9_-]{35}"#,
+        #"(?i:\bBearer[ \t]+[A-Za-z0-9._~+/-]{20,})"#
+    ].joined(separator: "|"))
     private static let sourceType = NSPasteboard.PasteboardType(rawValue: "org.nspasteboard.source")
     private static let ignoredTypes: [NSPasteboard.PasteboardType] = [
         "org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
@@ -29,6 +38,9 @@ final class ClipboardHistory {
     private var watchingLock = false
     private var summaryCache: [String: String] = [:]
     private(set) var entries: [String]
+    var excludedApps: [String: String] {
+        didSet { defaults.set(excludedApps, forKey: Self.exclusionsKey) }
+    }
     var didChange: (() -> Void)?
     var isEnabled: Bool { defaults.bool(forKey: Self.enabledKey) }
     /// Delete every clip when the Mac locks, switches user, logs out, restarts or shuts down.
@@ -42,6 +54,7 @@ final class ClipboardHistory {
          lockNotification: Notification.Name = .init("com.apple.screenIsLocked")) {
         self.lockNotification = lockNotification
         self.defaults = defaults
+        excludedApps = defaults.dictionary(forKey: Self.exclusionsKey) as? [String: String] ?? [:]
         self.pasteboard = pasteboard
         if let storageURL {
             self.storageURL = storageURL
@@ -167,18 +180,16 @@ final class ClipboardHistory {
         let change = board.changeCount
         guard change != lastChange else { return }
         lastChange = change
-        if let sourceID = board.string(forType: Self.sourceType) {
-            if Self.ignoredSourceBundleIDs.contains(sourceID) { return }
-        } else if let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-                  Self.ignoredSourceBundleIDs.contains(frontID) {
-            return
-        }
+        let source = board.string(forType: Self.sourceType) ?? ""
+        let sourceID = source.isEmpty ? NSWorkspace.shared.frontmostApplication?.bundleIdentifier : source
+        if let sourceID, Self.ignoredSourceBundleIDs.contains(sourceID) || excludedApps[sourceID] != nil { return }
         guard board.availableType(from: Self.ignoredTypes) == nil,
               let text = board.string(forType: .string),
               board.changeCount == change,
               text.utf8.count <= 64 * 1024,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              entries.first != text else { return }
+              entries.first != text,
+              Self.secret.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil else { return }
         entries.removeAll { $0 == text }
         entries.insert(text, at: 0)
         summaryCache[text] = Self.summary(for: text)

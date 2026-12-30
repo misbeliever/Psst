@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.9
+
+- Press **⌘K** on a search result to see its actions. Hold **⌘** for a reminder in the footer.
+- Pin apps and System Settings panes with **⌘P**. Favorites appear first before you type.
+- Set a custom alias to put a result first when you type that exact alias.
+- Hide unwanted apps from search. **⌘K → Show Hidden App** brings them back, even from an empty list.
+- Clipboard History skips recognizable API tokens and private keys. Use **Settings → Clipboard History → Exclude…** to skip future copies from selected apps.
+
 ## v0.1.8
 
 - New **Update Psst…** in the menu bar menu for Homebrew formula installs. One click asks Homebrew for the latest version and restarts Psst when it’s ready, with no Terminal and no **Open Anyway**. Psst only checks when you click it.

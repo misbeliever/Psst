@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import ServiceManagement
+import UniformTypeIdentifiers
 
 final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 472, height: 476),
@@ -50,6 +51,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
     private let clipboardSwitch = ThemeSwitch()
     private let clipboardInfo = NSTextField(wrappingLabelWithString: "")
     private let clearClipboardButton = ThemePushButton(title: "Clear", isCompact: true)
+    private let exclusionsButton = ThemePushButton(title: "Exclude…", isCompact: true)
     let clearOnLockSwitch = ThemeSwitch()
     private let clearOnLockInfo = NSTextField(wrappingLabelWithString: "Deletes all clips when your Mac locks or you log out.")
 
@@ -265,7 +267,10 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         clipboardSwitch.setAccessibilityLabel("Save clipboard history")
         clipboardSwitch.setAccessibilityTitleUIElement(clipboardLabel)
 
-        let clipboardControls = NSStackView(views: [clearClipboardButton, clipboardSwitch])
+        exclusionsButton.target = self
+        exclusionsButton.action = #selector(showExclusions)
+        updateExclusionsTitle()
+        let clipboardControls = NSStackView(views: [exclusionsButton, clearClipboardButton, clipboardSwitch])
         clipboardControls.orientation = .horizontal
         clipboardControls.alignment = .centerY
         clipboardControls.spacing = 10
@@ -424,6 +429,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         clearOnLockSwitch.isWindowActive = active
         recordButton.isWindowActive = active
         clearClipboardButton.isWindowActive = active
+        exclusionsButton.isWindowActive = active
     }
 
     @objc private func selectThemeSwatch(_ sender: ThemeSwatchButton) {
@@ -490,6 +496,53 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
 
     @objc private func changeClearOnLock() { clipboard.clearsOnLock = clearOnLockSwitch.isOn }
 
+    @objc private func showExclusions() {
+        let menu = NSMenu(title: "Clipboard exclusions")
+        menu.addItem(withTitle: "Exclude Apps…", action: #selector(chooseExcludedApps), keyEquivalent: "").target = self
+        if !clipboard.excludedApps.isEmpty {
+            menu.addItem(.separator())
+            for (id, name) in clipboard.excludedApps.sorted(by: { $0.value < $1.value }) {
+                let item = menu.addItem(withTitle: "Allow \(name)", action: #selector(allowApp(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = id
+                item.toolTip = id
+            }
+        }
+        menu.popUp(positioning: nil, at: .zero, in: exclusionsButton)
+    }
+
+    @objc private func chooseExcludedApps() {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.applicationBundle]
+        picker.allowsMultipleSelection = true
+        picker.directoryURL = URL(fileURLWithPath: "/Applications")
+        picker.prompt = "Exclude"
+        picker.message = "Skip future copies from these apps. Existing clips stay in history."
+        picker.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let self else { return }
+            for url in picker.urls {
+                guard let id = Bundle(url: url)?.bundleIdentifier else {
+                    self.clipboardInfo.stringValue = "Couldn’t identify \(url.lastPathComponent)."
+                    continue
+                }
+                self.clipboard.excludedApps[id] = FileManager.default.displayName(atPath: url.path)
+            }
+            self.updateExclusionsTitle()
+        }
+    }
+
+    @objc private func allowApp(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        clipboard.excludedApps.removeValue(forKey: id)
+        updateExclusionsTitle()
+    }
+
+    private func updateExclusionsTitle() {
+        let count = clipboard.excludedApps.count
+        exclusionsButton.title = count == 0 ? "Exclude…" : "Excluded (\(count))"
+        exclusionsButton.setAccessibilityLabel("Exclude apps from clipboard history, \(count) excluded")
+    }
+
     @objc private func clearClipboardHistory() {
         clipboard.clear()
         clearClipboardButton.isHidden = true
@@ -509,10 +562,10 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         if clipboard.isEnabled {
             let shortcut = LauncherShortcut.clipboard.displayName
             clipboardInfo.stringValue = shortcutRegistered
-                ? "Up to 50 plain-text clips · \(shortcut) to open"
-                : "Up to 50 plain-text clips · Search Clipboard History"
+                ? "50 text clips · \(shortcut) to open"
+                : "Search Clipboard History to open"
         } else {
-            clipboardInfo.stringValue = "Up to 50 plain-text clips on this Mac."
+            clipboardInfo.stringValue = "Up to 50 text clips on this Mac."
         }
     }
 
@@ -550,6 +603,7 @@ final class ShortcutSettings: NSObject, NSWindowDelegate {
         clearOnLockSwitch.theme = theme
         recordButton.theme = theme
         clearClipboardButton.theme = theme
+        exclusionsButton.theme = theme
         clearGlyph.contentTintColor = palette.muted
         solidGlyph.contentTintColor = palette.subtext
         opacitySliderCell.theme = theme

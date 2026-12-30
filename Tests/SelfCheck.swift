@@ -1138,6 +1138,61 @@ private func checkGlobalShortcuts() {
     }
 }
 
+private func checkLauncherChoices() {
+    let suite = "psst.choices.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let apps = ["Mail", "Ghostty"].map { Application(name: $0, url: URL(fileURLWithPath: "/Applications/\($0).app")) }
+    let mail = LauncherResult.application(apps[0])
+    let terminal = LauncherResult.application(apps[1])
+    let displays = LauncherResult.systemSetting(SystemSettingPane.available.first { $0.name == "Displays" }!)
+    var history = LauncherHistory()
+    history.record(mail, for: "mail")
+    history.record(mail, for: "mail")
+    var choices = LauncherChoices()
+    func search(_ query: String) -> [LauncherResult] {
+        LauncherResult.search(query, applications: apps, history: history, choices: choices)
+    }
+    choices.togglePin(terminal.historyKey!)
+    choices.togglePin(displays.historyKey!)
+    precondition(search("") == [terminal, displays, mail])
+    precondition(choices.setAlias(" mail ", for: terminal.historyKey!))
+    precondition(!choices.setAlias(String(repeating: "a", count: 41), for: terminal.historyKey!))
+    precondition(!choices.setAlias("MAIL", for: displays.historyKey!))
+    precondition(search("MaIL").first == terminal, "An explicit alias beats learned choices")
+    precondition(choices.setAlias("screen", for: displays.historyKey!))
+    precondition(search("screen").first == displays)
+    choices.hide(apps[1].url.path)
+    PreferencesStore.saveChoices(choices, to: defaults)
+    choices = PreferencesStore.loadChoices(from: defaults)
+    precondition(search("") == [displays, mail] && !search("ghostty").contains(terminal))
+    precondition(search("mail").first == mail)
+    choices.hidden.remove(apps[1].url.path)
+    precondition(search("mail").first == terminal)
+    precondition(choices.setAlias("term", for: terminal.historyKey!))
+    precondition(choices.aliasTarget("mail") == nil && search("term").first == terminal)
+    precondition(choices.setAlias("", for: terminal.historyKey!))
+    precondition(choices.aliasTarget("term") == nil)
+    choices.togglePin(displays.historyKey!)
+    precondition(search("mail").first == mail && search("") == [mail, terminal])
+
+    let launcher = Launcher()
+    launcher.configurePanel()
+    launcher.applications = apps
+    launcher.choices = choices
+    launcher.search.stringValue = "ghostty"
+    launcher.updateResults()
+    let menu = launcher.actionsMenu()
+    precondition(menu.item(withTitle: "Pin to Favorites")?.keyEquivalent == "p")
+    precondition(menu.item(withTitle: "Set Alias…") != nil && menu.item(withTitle: "Hide from Search") != nil)
+    launcher.activeModifierFlags = .command
+    launcher.updateFooterForCurrentState()
+    precondition(launcher.closeKey.text == "⌘K" && launcher.closeLabel.stringValue == "Actions")
+    launcher.choices.hide(apps[1].url.path)
+    launcher.updateResults()
+    precondition(launcher.results.isEmpty && launcher.actionsMenu().item(withTitle: "Show Hidden App")?.submenu?.numberOfItems == 1)
+}
+
 @main
 enum PsstChecks {
     static func main() throws {
@@ -1156,9 +1211,12 @@ enum PsstChecks {
                 defaults.removePersistentDomain(forName: suite)
             }
             let history = ClipboardHistory(defaults: defaults, pasteboard: { board })
-            func write(_ text: String, concealed: Bool = false) {
+            func write(_ text: String, concealed: Bool = false, source: String? = nil) {
                 let item = NSPasteboardItem()
                 precondition(item.setString(text, forType: .string))
+                if let source {
+                    precondition(item.setString(source, forType: .init(rawValue: "org.nspasteboard.source")))
+                }
                 if concealed {
                     precondition(item.setString("", forType: .init(rawValue: "org.nspasteboard.ConcealedType")))
                 }
@@ -1170,6 +1228,22 @@ enum PsstChecks {
             precondition(history.entries.isEmpty)
             history.setEnabled(true)
             defer { history.stop() }
+            let excluded = "test.psst.private"
+            history.excludedApps[excluded] = "Private"
+            write("Private clip", source: excluded)
+            write("Password manager clip", source: "com.apple.Passwords")
+            for prefix in ["ghp_", "github_pat_", "glpat-", "npm_", "sk-proj-", "sk_live_", "xoxb-", "Bearer ", "AIza"] {
+                write("🔑 \(prefix)" + String(repeating: "a", count: 36))
+            }
+            write("AKIA" + String(repeating: "A", count: 16))
+            write("Example\n-----BEGIN OPENSSH PRIVATE KEY-----\nkey")
+            let restored = ClipboardHistory(defaults: defaults)
+            precondition(history.entries.isEmpty && restored.entries.isEmpty)
+            precondition(restored.excludedApps[excluded] == "Private")
+            history.excludedApps.removeValue(forKey: excluded)
+            write("An ordinary sk-note", source: excluded)
+            precondition(history.entries == ["An ordinary sk-note"])
+            history.clear()
             write("First")
             write("Second")
             write("First")
@@ -1244,14 +1318,20 @@ enum PsstChecks {
             let queries = ["", "s", "ss", "am", "sett", "trml", "displays", "dark mode", "xcode", "zzzzz"]
             var history = LauncherHistory()
             for app in apps.prefix(10) { history.record(app, for: "s") }
-            // Warm up
-            for query in queries { _ = LauncherResult.search(query, applications: apps, history: history) }
+            var choices = LauncherChoices()
+            for (index, app) in apps.prefix(10).enumerated() {
+                choices.togglePin(app.url.path)
+                precondition(choices.setAlias("quick\(index)", for: app.url.path))
+            }
+            choices.hide(apps[10].url.path)
+            let personalized = queries + ["quick3"]
+            for query in personalized { _ = LauncherResult.search(query, applications: apps, history: history, choices: choices) }
             var samples: [Double] = []
             let trials = 50
             for _ in 0..<trials {
-                for query in queries {
+                for query in personalized {
                     let start = CFAbsoluteTimeGetCurrent()
-                    _ = LauncherResult.search(query, applications: apps, history: history)
+                    _ = LauncherResult.search(query, applications: apps, history: history, choices: choices)
                     samples.append((CFAbsoluteTimeGetCurrent() - start) * 1_000)
                 }
             }
@@ -1269,6 +1349,7 @@ enum PsstChecks {
             checkSettingsActivation()
             print("Settings keyboard and accessibility activation checks passed")
         } else if CommandLine.arguments.contains("--self-check") {
+            checkLauncherChoices()
             let app = Application(name: "Café Notes", url: URL(fileURLWithPath: "/Café Notes.app"))
             let result = LauncherResult.application(app)
             precondition(result.rank(for: "CAFE NOTES") == 0)

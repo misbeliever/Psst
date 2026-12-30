@@ -78,7 +78,18 @@ If you used **Open at login** with the 0.1.0 formula, turn it on again after upg
 
 Press <kbd>⌘</kbd> <kbd>,</kbd> in Psst to change the shortcut, switch layouts, or choose a Catppuccin theme.
 
+Press <kbd>⌘</kbd> <kbd>K</kbd> on an app or System Settings pane for **Actions**. Pin it with <kbd>⌘</kbd> <kbd>P</kbd> or give it an alias like `term` for Ghostty. An exact alias comes first. To undo **Hide from Search**, press <kbd>⌘</kbd> <kbd>K</kbd> and choose **Show Hidden App**.
+
 **Clipboard history is off by default.** Enable it to keep up to 50 text clips on your Mac. Press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> to find one, and <kbd>→</kbd> to expand a long one. **Clear on lock** deletes them all whenever your Mac locks.
+
+<details>
+<summary>What stays out of clipboard history?</summary>
+
+Psst checks new clips locally for common API token and private key formats. It can’t recognize every secret. In **Settings → Clipboard History → Exclude…**, choose apps to ignore or select **Allow** to remove an exclusion.
+
+Psst uses the clipboard’s source when available and otherwise checks the frontmost app. Switching apps quickly can make that fallback inaccurate. Exclusions apply to future copies. Use **Clear** to delete existing history.
+
+</details>
 
 <details>
 <summary>Build and test from source</summary>

@@ -138,6 +138,7 @@ final class Launcher: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTa
     var pendingLaunchID: UUID?
     let measure = CommandLine.arguments.contains("--measure")
     var history = PreferencesStore.loadHistory()
+    var choices = PreferencesStore.loadChoices()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configurePanel()

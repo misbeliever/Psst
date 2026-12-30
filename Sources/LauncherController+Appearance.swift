@@ -429,6 +429,8 @@ extension Launcher {
             title = "CLIPBOARD HISTORY"
         } else if !query.isEmpty {
             title = "RESULTS"
+        } else if let key = results.first?.historyKey, choices.pins.contains(key) {
+            title = history.hasRecentApplications ? "FAVORITES & RECENT" : "FAVORITES & APPS"
         } else if history.hasRecentApplications {
             title = "RECENT"
         } else {

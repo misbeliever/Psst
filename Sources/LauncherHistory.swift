@@ -56,7 +56,7 @@ struct LauncherHistory: Codable {
         return (scores, exactCounts, preferredPath)
     }
 
-    private static func queryKey(_ query: String) -> String {
+    static func queryKey(_ query: String) -> String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
